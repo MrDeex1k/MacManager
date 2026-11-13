@@ -24,7 +24,12 @@ enum ClipboardRichText {
         var suppressed: String?
         while index < html.endIndex {
             if html[index] == "<" {
-                guard let end = html[index...].firstIndex(of: ">") else { return nil }
+                if html[index...].hasPrefix("<!--") {
+                    guard let end = html[index...].range(of: "-->") else { return nil }
+                    index = end.upperBound
+                    continue
+                }
+                guard let end = tagEnd(in: html, after: index) else { return nil }
                 let raw = html[html.index(after: index)..<end].trimmingCharacters(in: .whitespacesAndNewlines)
                 let closing = raw.hasPrefix("/")
                 let name = raw.drop(while: { $0 == "/" }).prefix(while: { $0.isLetter || $0.isNumber }).lowercased()
@@ -53,6 +58,24 @@ enum ClipboardRichText {
         }
         guard suppressed == nil else { return nil }
         return valid(result.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    /// A greater-than sign inside a quoted attribute does not end its tag.
+    private static func tagEnd(in html: String, after start: String.Index) -> String.Index? {
+        var quote: Character?
+        var index = html.index(after: start)
+        while index < html.endIndex {
+            let character = html[index]
+            if let current = quote {
+                if character == current { quote = nil }
+            } else if character == "\"" || character == "'" {
+                quote = character
+            } else if character == ">" {
+                return index
+            }
+            index = html.index(after: index)
+        }
+        return nil
     }
 
     private static func decodeEntity(_ entity: String) -> String? {

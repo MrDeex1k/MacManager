@@ -940,3 +940,16 @@ func clipboardRichTextCapturePrecedenceAndGuards() throws {
     guard case .skipped = capture([(.html, html), (SystemClipboardPasteboard.restoredType, Data())]) else { Issue.record("Restored item must be excluded"); return }
     guard case .rejected(.tooLarge) = capture([(.html, Data(repeating: 65, count: ClipboardRichText.maximumInputBytes + 1))]) else { Issue.record("Oversized input must be rejected"); return }
 }
+
+@Test func clipboardRichTextHTMLKeepsAttributesAndCommentsOutOfText() throws {
+    func extract(_ html: String) -> String? {
+        ClipboardRichText.html(Data(html.utf8)).flatMap { String(data: $0, encoding: .utf8) }
+    }
+    #expect(extract(#"<p title="a > b">Visible</p>"#) == "Visible")
+    #expect(extract("<p title='a > b'>Visible</p>") == "Visible")
+    #expect(extract("Before<!-- > hidden text -->After") == "BeforeAfter")
+    #expect(extract("Before<!-- unfinished") == nil)
+    #expect(extract(#"<p title="unfinished>Hidden"#) == nil)
+    #expect(extract("<p>Za&#380;&#243;&#322;&#263; &lt; &gt; &#x1F600;</p>") == "Zażółć < > 😀")
+    #expect(ClipboardRichText.rtf(Data(repeating: 65, count: ClipboardRichText.maximumInputBytes + 1)) == nil)
+}
