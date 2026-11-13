@@ -122,7 +122,7 @@ Public IPv4 discovery contacts **ipify**, and release checks contact **GitHub**.
 
 **Requirements:** an Apple Silicon Mac, **macOS 26+** for the app, and **Xcode 27+** selected through `xcode-select` to build it. Xcode 27.2 is recommended and used for the current validation; that Xcode version requires macOS 26.6 or later on the build machine.
 
-The current development build on this branch is **0.8.11 (15)**. The source is available under AGPL-3.0-only. A public signed, notarized DMG has not been released yet.
+The current development build on this branch is **0.8.12 (16)**. The source is available under AGPL-3.0-only. A public signed, notarized DMG has not been released yet.
 
 ```sh
 git clone https://github.com/MrDeex1k/MacManager.git
