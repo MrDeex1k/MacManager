@@ -146,6 +146,15 @@ public final class SystemClipboardPasteboard: ClipboardPasteboard {
             guard let image = item.data(forType: imageType), !image.isEmpty else { return .skipped }
             guard image.count <= 40_000_000 else { return .rejected(.tooLarge) }
             data = image
+        } else if item.types.contains(.rtf) || item.types.contains(.html) {
+            kind = .text
+            let type: NSPasteboard.PasteboardType = item.types.contains(.rtf) ? .rtf : .html
+            guard let input = item.data(forType: type) else { return .skipped }
+            guard input.count <= ClipboardRichText.maximumInputBytes else { return .rejected(.tooLarge) }
+            let converted = type == .rtf ? ClipboardRichText.rtf(input) : ClipboardRichText.html(input)
+            guard count == pasteboard.changeCount else { return .changedDuringRead }
+            guard let converted else { return .skipped }
+            data = converted
         } else {
             return .skipped
         }

@@ -1005,3 +1005,10 @@ Source: https://github.com/pilotmoon/Scroll-Reverser/commit/04c167575dec79d2d17b
 Copyright 2011 Nicholas Moore. Apache License 2.0 (full text above).
 Inspired by HID sender lookup, IORegistry scroll acceleration properties and trackpad driver classification.
 Local changes: optional runtime SPI, bounded asynchronous lookup/cache and gesture fallback, including mouse-driver events without HID metadata. No device names, serial numbers, persistent profiles or Universal Control HID client were imported.
+
+Tinycast rich-text clipboard inspiration (2026-11-13)
+Source: https://github.com/abue-ammar/tinycast/commit/7588828a3b4e3d128dd2de00b698f0c4a7ac590a
+Copyright (C) 2026 Abue Ammar. AGPL-3.0-or-later, used under version 3.
+Representation precedence and HTML input limit inspired by Tinycast. Mac Manager
+uses its own offline HTML extraction, bounds RTF input, and stores plain text
+through its existing encrypted clipboard flow.

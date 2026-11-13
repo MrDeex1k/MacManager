@@ -898,3 +898,45 @@ private final class RecoverableClipboardKey: ClipboardKeyProviding, @unchecked S
     let file = closed.appendingPathComponent("image.png")
     #expect(ClipboardStagedFile(urlString: file.absoluteString, foregroundBundleID: nil).isEligible())
 }
+
+@Test func clipboardRichTextOfflineConversion() throws {
+    let rtf = Data(#"{\rtf1\ansi Hello \b world\b0}"#.utf8)
+    #expect(String(data: try #require(ClipboardRichText.rtf(rtf)), encoding: .utf8) == "Hello world")
+    #expect(ClipboardRichText.rtf(Data("invalid".utf8)) == nil)
+    #expect(ClipboardRichText.html(Data()) == nil)
+    #expect(ClipboardRichText.html(Data("<p>".utf8)) == nil)
+    #expect(ClipboardRichText.html(Data("<broken".utf8)) == nil)
+    #expect(ClipboardRichText.html(Data(repeating: 65, count: ClipboardRichText.maximumInputBytes + 1)) == nil)
+    let html = #"<style>@import url(https://example.invalid/a); body { background: url(https://example.invalid/b) }</style><p>Hello &amp; world<img src="https://example.invalid/image"></p><script>fetch('https://example.invalid')</script>"#
+    #expect(String(data: try #require(ClipboardRichText.html(Data(html.utf8))), encoding: .utf8) == "Hello & world")
+}
+
+@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["MM_SYSTEM_TESTS"] == "1", "Requires named pasteboard access"))
+func clipboardRichTextCapturePrecedenceAndGuards() throws {
+    let board = NSPasteboard(name: .init("MacManagerTests-\(UUID().uuidString)"))
+    defer { board.releaseGlobally() }
+    let adapter = SystemClipboardPasteboard(pasteboard: board, foregroundBundleID: { "test.source" })
+    let rtf = Data(#"{\rtf1\ansi Rich}"#.utf8)
+    let html = Data("<p>HTML</p>".utf8)
+    func capture(_ values: [(NSPasteboard.PasteboardType, Data)], exclusions: Set<String> = []) -> ClipboardCapture {
+        let item = NSPasteboardItem()
+        for (type, data) in values { item.setData(data, forType: type) }
+        board.clearContents()
+        _ = board.writeObjects([item])
+        return adapter.capture(exclusions: exclusions)
+    }
+    func text(_ result: ClipboardCapture, _ expected: String) throws {
+        guard case .content(let raw) = result else { Issue.record("Expected text"); return }
+        #expect(try raw.normalized().data == Data(expected.utf8))
+    }
+    try text(capture([(.rtf, rtf)]), "Rich")
+    try text(capture([(.html, html)]), "HTML")
+    try text(capture([(.rtf, rtf), (.html, html)]), "Rich")
+    try text(capture([(.string, Data("Plain".utf8)), (.rtf, rtf), (.html, html)]), "Plain")
+    guard case .content(let image) = capture([(.png, Data([1, 2])), (.html, html)]) else { Issue.record("Expected image"); return }
+    #expect(image.kind == .image)
+    guard case .skipped = capture([(.fileURL, Data("file:///tmp/example".utf8)), (.html, html)]) else { Issue.record("File URL must be excluded"); return }
+    guard case .skipped = capture([(.html, html)], exclusions: ["test.source"]) else { Issue.record("Source must be excluded"); return }
+    guard case .skipped = capture([(.html, html), (SystemClipboardPasteboard.restoredType, Data())]) else { Issue.record("Restored item must be excluded"); return }
+    guard case .rejected(.tooLarge) = capture([(.html, Data(repeating: 65, count: ClipboardRichText.maximumInputBytes + 1))]) else { Issue.record("Oversized input must be rejected"); return }
+}
