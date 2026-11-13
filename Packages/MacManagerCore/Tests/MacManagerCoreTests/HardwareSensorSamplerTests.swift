@@ -152,3 +152,16 @@ private final class SMCStub: SMCReading {
     reader.state.withLock { #expect($0.keys.filter { $0 == 0x54673155 }.count == 2) }
     await sampler.reset()
 }
+
+@Test func switchingProfilesWithTheSameKeysInvalidatesMetadata() async {
+    let reader = SMCStub(), sampler = HardwareSensorSampler(reader: reader)
+    let request = MetricSamplingRequest(kinds: [], cpuTemperature: true, gpuTemperature: false, fans: false)
+    let first = SensorCatalog(processor: "Apple M1")
+    let second = SensorCatalog(processor: "Apple M1 Pro")
+    #expect(first.cpuKeys == second.cpuKeys)
+    _ = await sampler.sample(catalog: first, request: request)
+    let count = reader.state.withLock { $0.metadataReads }
+    _ = await sampler.sample(catalog: second, request: request)
+    #expect(reader.state.withLock { $0.metadataReads } == count * 2)
+    await sampler.reset()
+}

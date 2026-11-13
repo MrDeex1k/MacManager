@@ -14,9 +14,9 @@ Rozpoznawanie lokalnego źródła przewijania z 2026-10-28 inspirowane Scroll Re
 
 Decyzja o tożsamości pliku wykonywalnego jest adaptacją [1ddb2f52e8](https://github.com/pilotmoon/Scroll-Reverser/commit/1ddb2f52e85ded8f994bca7cd95979c86586a55b), Copyright 2011 Nicholas Moore, Apache-2.0.
 
-## Stats: katalog czujników GPU
+## Stats: katalog czujników CPU i GPU
 
-Lista kluczy GPU dla M4 Pro w SensorCatalog.swift pochodzi z [Stats](https://github.com/exelban/stats/blob/a9bf99866eac97d62e8952c058961f6c5e51bc67/Modules/Sensors/values.swift), rewizja `a9bf99866eac97d62e8952c058961f6c5e51bc67`, MIT, Copyright (c) 2019 Serhiy Mytrovtsiy. Własna implementacja odczytu i UI; nie przejęto sterowania wentylatorami. Tekst MIT dołączono do ThirdPartyNotices.txt w aplikacji.
+Mapowania kluczy w SensorCatalog.swift pochodzą z [Modules/Sensors/values.swift](https://github.com/exelban/stats/blob/4a19950ecb3f60db2bffc261fe459f8f63a54224/Modules/Sensors/values.swift) i wariantów w [Kit/plugins/SystemKit.swift](https://github.com/exelban/stats/blob/4a19950ecb3f60db2bffc261fe459f8f63a54224/Kit/plugins/SystemKit.swift), rewizja `4a19950ecb3f60db2bffc261fe459f8f63a54224`, MIT, Copyright (c) 2019 Serhiy Mytrovtsiy. Odczyt i UI są własną implementacją. Tekst MIT dołączono do ThirdPartyNotices.txt w aplikacji.
 
 ## Tinycast: lokalny launcher
 

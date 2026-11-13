@@ -35,7 +35,7 @@ struct SensorsView: View {
     private func currentReadings(_ sensors: HardwareSensorSnapshot, strings: AppStrings) -> some View {
         Group {
             HStack(spacing: 32) {
-                temperature(title: "CPU", value: sensors.cpuTemperature, note: strings("sensors.cpu.mean"))
+                temperature(title: "CPU", value: sensors.cpuTemperature, note: strings(sensors.catalog.profile?.cpu.aggregation == .dieReading ? "sensors.cpu.mean" : "sensors.cpu.cores.mean"))
                 Divider().frame(height: 100)
                 temperature(title: "GPU", value: sensors.gpuTemperature, note: strings("sensors.gpu.mean"))
             }

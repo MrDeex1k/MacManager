@@ -66,8 +66,8 @@ import MMHardware
 @Test func sensorCatalogUsesOnlyKnownChipAndDoesNotInventMissingReadings() {
     let catalog = SensorCatalog(processor: "Apple M4 Pro")
     #expect(catalog.supported)
-    #expect(!SensorCatalog(processor: "Apple M4").supported)
-    #expect(!SensorCatalog(processor: "Apple M5 Pro").supported)
+    #expect(SensorCatalog(processor: "Apple M4").supported)
+    #expect(SensorCatalog(processor: "Apple M5 Pro").supported)
     let snapshot = HardwareSensorSnapshot(uptime: 1, fans: .fans(1), readings: [
         HardwareSensorReading(sensor: .init(key: "TCMb", kind: .temperature), rawValue: 60),
         HardwareSensorReading(sensor: .init(key: "Tg1U", kind: .temperature), rawValue: 40),
@@ -125,10 +125,53 @@ import MMHardware
             let identity = AppleSiliconIdentity(processor: "Apple M\(generation.rawValue)\(suffix)")
             #expect(identity?.generation == generation && identity?.variant == variant)
             #expect(SensorCatalog(processor: "Apple M\(generation.rawValue)\(suffix)").supported ==
-                    (generation == .m4 && variant == .pro))
+                    !(variant == .ultra && (generation == .m4 || generation == .m6)))
         }
     }
     for invalid in ["", "Apple M10", "Apple M1 Pro Max", "Apple M7", "Apple M04 Pro", "Apple M4 pro", " Apple M4 Pro", "Apple  M4 Pro"] {
         #expect(AppleSiliconIdentity(processor: invalid) == nil)
     }
+}
+
+// These fixtures describe the pinned Stats catalog, not physical compatibility.
+@Test func documentedSensorCatalogMappings() {
+    let fixtures: [(Int, [String], [String])] = [
+        (1, "Tp09 Tp0T Tp01 Tp05 Tp0D Tp0H Tp0L Tp0P Tp0X Tp0b".components(separatedBy: " "), "Tg05 Tg0D Tg0L Tg0T".components(separatedBy: " ")),
+        (2, "Tp1h Tp1t Tp1p Tp1l Tp01 Tp05 Tp09 Tp0D Tp0X Tp0b Tp0f Tp0j".components(separatedBy: " "), "Tg0f Tg0j".components(separatedBy: " ")),
+        (3, "Te05 Te0L Te0P Te0S Tf04 Tf09 Tf0A Tf0B Tf0D Tf0E Tf44 Tf49 Tf4A Tf4B Tf4D Tf4E".components(separatedBy: " "), "Tf14 Tf18 Tf19 Tf1A Tf24 Tf28 Tf29 Tf2A".components(separatedBy: " ")),
+        (4, "Te05 Te0S Te09 Te0H Tp01 Tp05 Tp09 Tp0D Tp0V Tp0Y Tp0b Tp0e".components(separatedBy: " "), "Tg0G Tg0H Tg0K Tg0L Tg0d Tg0e Tg0j Tg0k".components(separatedBy: " ")),
+        (5, "Tp00 Tp04 Tp08 Tp0C Tp0G Tp0K Tp0O Tp0R Tp0U Tp0X Tp0a Tp0d Tp0g Tp0j Tp0m Tp0p Tp0u Tp0y".components(separatedBy: " "), "Tg0U Tg0X Tg0d Tg0g Tg0j Tg1Y Tg1c Tg1g".components(separatedBy: " ")),
+        (6, "Tp0j Tp0g Tp09 Tp07 Tp0m Tp0L Tp0I Tp0d Tp0E Tp0G Tp0b Tp05 Te07 Te08 Te09 Te0c Te0h Te0i".components(separatedBy: " "), "Tg1e Tg0d Tg0c Tg0b Tg1c Tg1d Tg07 Tg1f Tg09 Tg0a Tg1g Tg1h".components(separatedBy: " ")),
+    ]
+    for (generation, cpu, gpu) in fixtures {
+        for variant in AppleSiliconIdentity.Variant.allCases {
+            let suffix = variant == .base ? "" : " \(variant.rawValue)"
+            let catalog = SensorCatalog(processor: "Apple M\(generation)\(suffix)")
+            if variant == .ultra && (generation == 4 || generation == 6) {
+                #expect(!catalog.supported)
+                continue
+            }
+            let localDie = generation == 4 && variant == .pro
+            #expect(catalog.cpuKeys == (localDie ? ["TCMb"] : cpu))
+            var expectedGPU = gpu
+            if generation == 4 && variant != .base { expectedGPU.replaceSubrange(0..<2, with: ["Tg1U", "Tg1k"]) }
+            #expect(catalog.gpuKeys == expectedGPU)
+            #expect(catalog.profile?.cpu.aggregation == (localDie ? .dieReading : .coreMean))
+            #expect(catalog.profile?.gpu.aggregation == .coreMean)
+            #expect(Set(catalog.cpuKeys).count == catalog.cpuKeys.count)
+            #expect(Set(catalog.gpuKeys).count == catalog.gpuKeys.count)
+        }
+    }
+}
+
+@Test func duplicatedReadingsDoNotWeightTemperatureMean() {
+    let catalog = SensorCatalog(processor: "Apple M1")
+    let readings = [
+        HardwareSensorReading(sensor: .init(key: "Tp09", kind: .temperature), rawValue: 40),
+        HardwareSensorReading(sensor: .init(key: "Tp09", kind: .temperature), rawValue: 40),
+        HardwareSensorReading(sensor: .init(key: "Tp0T", kind: .temperature), rawValue: 80),
+        HardwareSensorReading(sensor: .init(key: "Tp01", kind: .temperature), rawValue: 121)
+    ]
+    let snapshot = HardwareSensorSnapshot(uptime: 1, fans: .passive, readings: readings, catalog: catalog)
+    #expect(snapshot.cpuTemperature == 60)
 }

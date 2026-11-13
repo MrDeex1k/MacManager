@@ -26,11 +26,13 @@ public struct HardwareSensorSnapshot: Sendable {
     public var cpuTemperature: Double? { aggregate(catalog.profile?.cpu) }
     public var gpuTemperature: Double? { aggregate(catalog.profile?.gpu) }
     public var availableGPUCount: Int {
-        readings.filter { catalog.gpuKeys.contains($0.sensor.key) && $0.value != nil }.count
+        Set(readings.filter { $0.sensor.kind == .temperature && catalog.gpuKeys.contains($0.sensor.key) && $0.value != nil }.map(\.sensor.key)).count
     }
     private func aggregate(_ group: SensorProfile.Group?) -> Double? {
         guard !isStale, let group else { return nil }
-        let values = readings.filter { group.keys.contains($0.sensor.key) }.compactMap(\.value)
+        let values = Array(Set(group.keys)).sorted().compactMap { key in
+            readings.first { $0.sensor.kind == .temperature && $0.sensor.key == key && $0.value != nil }?.value
+        }
         guard !values.isEmpty else { return nil }
         switch group.aggregation {
         case .dieReading: return values.first

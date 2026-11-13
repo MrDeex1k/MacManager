@@ -197,9 +197,10 @@ describe the origin of the work).
    END OF TERMS AND CONDITIONS
 
 
-Stats GPU sensor key mapping
-Source: https://github.com/exelban/stats/blob/a9bf99866eac97d62e8952c058961f6c5e51bc67/Modules/Sensors/values.swift
-Adaptation: M4 Pro GPU key list only; sampling, aggregation and UI are implemented independently.
+Stats CPU and GPU sensor key mappings
+Source: https://github.com/exelban/stats/blob/4a19950ecb3f60db2bffc261fe459f8f63a54224/Modules/Sensors/values.swift
+Variants: https://github.com/exelban/stats/blob/4a19950ecb3f60db2bffc261fe459f8f63a54224/Kit/plugins/SystemKit.swift
+Adaptation: CPU and GPU key lists from Modules/Sensors/values.swift and variants from Kit/plugins/SystemKit.swift at revision 4a19950ecb3f60db2bffc261fe459f8f63a54224; sampling, aggregation and UI are implemented independently.
 
 MIT License
 
