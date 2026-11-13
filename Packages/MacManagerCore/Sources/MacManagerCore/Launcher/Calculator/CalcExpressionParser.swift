@@ -532,6 +532,11 @@ struct CalcExpressionParser {
         }
         operationCount += 1
         let first = values[0]
+        // A deviation is a difference, not an absolute temperature. Until delta
+        // temperature units exist, reject these rather than apply affine offsets
+        // when the result is subsequently converted (e.g. Celsius to Fahrenheit).
+        if name == "stddev" || name == "samplestddev",
+           case .unit(let unit) = first.kind, unit.category == .temperature { return nil }
         let keepsUnit = CalcMath.measurements.contains(name)
         var amounts: [Double] = []
         for (index, value) in values.enumerated() {

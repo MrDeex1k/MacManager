@@ -50,3 +50,17 @@ import Testing
         #expect(LocalCalculator.result(query, language: "en") == nil, "Query: \(query)")
     }
 }
+
+@Test func calculatorRejectsContradictoryLoanPeriodsAndAffineDeviationUnits() {
+    for query in [
+        "monthly loan payment 1200 at 5% for 1 year compounded annually",
+        "loan interest 1200 at 5% for 1 year compounded quarterly",
+        "stddev(0 celsius,100 celsius) to fahrenheit",
+        "samplestddev(32 fahrenheit,212 fahrenheit)"
+    ] {
+        #expect(LocalCalculator.result(query, language: "en") == nil, "Query: \(query)")
+    }
+    #expect(LocalCalculator.result("monthly loan payment 1200 at 0% for 1 year compounded monthly", language: "en")?.action == .copy("100"))
+    #expect(LocalCalculator.result("stddev(1 m,300 cm)", language: "en")?.action == .copy("1 m"))
+    #expect(LocalCalculator.result("median(0 celsius,100 celsius) to fahrenheit", language: "en")?.action == .copy("122 °F"))
+}

@@ -42,6 +42,9 @@ enum CalcFinance {
         if rest.count >= 2, case .ident(let name) = rest.last,
             rest[rest.count - 2] == .ident("compounded") {
             guard let count = ["annually": 1.0, "yearly": 1, "monthly": 12, "quarterly": 4][name] else { return nil }
+            // Loan expressions use monthly payment/interest periods. Do not silently
+            // discard an explicitly contradictory compounding instruction.
+            guard mode <= 1 || count == 12 else { return nil }
             frequency = count
             rest.removeLast(2)
         }
