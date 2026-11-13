@@ -150,7 +150,7 @@ private func clipboardDirectory() -> URL {
 }
 
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["MM_SYSTEM_TESTS"] == "1", "Requires named pasteboard access"))
-func clipboardCapturesOnlyStagedFileImages() throws {
+func clipboardCapturesOnlyStagedFileImages() async throws {
     let board = NSPasteboard(name: .init("MacManagerTests-\(UUID().uuidString)"))
     defer { board.releaseGlobally() }
     var foreground: String? = "example.app"
@@ -172,6 +172,17 @@ func clipboardCapturesOnlyStagedFileImages() throws {
     guard case .content(let raw) = adapter.capture(exclusions: []) else { Issue.record("Expected staged image"); return }
     let normalized = try raw.normalized()
     #expect(normalized.kind == .image && normalized.thumbnail != nil)
+    let storage = clipboardDirectory()
+    defer { try? FileManager.default.removeItem(at: storage) }
+    let key = ClipboardTestKey()
+    let now = Date()
+    let repository = ClipboardRepository(directory: storage, keys: key)
+    try await repository.insert(normalized, preferences: .init(), now: now)
+    let reopened = ClipboardRepository(directory: storage, keys: key)
+    let entries = try await reopened.load(preferences: .init(), now: now).entries
+    let id = try #require(entries.first?.id)
+    let restored = try await reopened.restore(id, preferences: .init(), now: now)
+    #expect(restored.kind == .image && restored.data == normalized.data)
     write(temp)
     guard case .skipped = adapter.capture(exclusions: []) else { Issue.record("File without pixels was captured"); return }
     write(temp, pixels: png, marker: "org.nspasteboard.ConcealedType")
@@ -873,4 +884,17 @@ private final class RecoverableClipboardKey: ClipboardKeyProviding, @unchecked S
     let thumbnail = try #require(CGImageSourceCreateImageAtIndex(preview, 0, nil))
     #expect(image.width == 640 && image.height == 480)
     #expect(thumbnail.width <= 320 && thumbnail.height <= 320)
+}
+
+@Test func clipboardStagedImagesDoNotRequireAccessToTheReferencedFile() throws {
+    let directory = clipboardDirectory()
+    let closed = directory.appendingPathComponent("closed", isDirectory: true)
+    try FileManager.default.createDirectory(at: closed, withIntermediateDirectories: true)
+    defer {
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: closed.path)
+        try? FileManager.default.removeItem(at: directory)
+    }
+    try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: closed.path)
+    let file = closed.appendingPathComponent("image.png")
+    #expect(ClipboardStagedFile(urlString: file.absoluteString, foregroundBundleID: nil).isEligible())
 }

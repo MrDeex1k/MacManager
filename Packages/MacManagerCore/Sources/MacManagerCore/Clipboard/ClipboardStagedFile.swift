@@ -20,8 +20,9 @@ struct ClipboardStagedFile: Sendable {
         if let id = foregroundBundleID, validBundleID(id) {
             roots.append(home.appendingPathComponent("Library/Containers", isDirectory: true).appendingPathComponent(id).path)
         }
-        // Require containment both before and after resolving symlinks. This prevents a
-        // staged-looking path from escaping its root, including through a symlink.
+        // Check path boundaries before and after resolving accessible symlinks.
+        // Closed app containers are classified through their accessible ancestors:
+        // only the already-copied pixels are consumed, never the referenced file.
         return roots.contains { root in
             let base = URL(fileURLWithPath: root, isDirectory: true).standardizedFileURL
             guard contains(path, in: base) else { return false }
@@ -42,7 +43,7 @@ struct ClipboardStagedFile: Sendable {
                 for component in suffix.reversed() { result.appendPathComponent(component) }
                 return result
             }
-            guard errno == ENOENT, current.path != "/" else { return nil }
+            guard [ENOENT, EACCES, EPERM].contains(errno), current.path != "/" else { return nil }
             suffix.append(current.lastPathComponent)
             current.deleteLastPathComponent()
         }
