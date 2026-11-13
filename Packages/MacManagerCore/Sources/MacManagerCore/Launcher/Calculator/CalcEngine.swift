@@ -55,6 +55,12 @@ enum CalcEngine {
         region: String? = nil, format: CalcNumberFormat = .english
     ) -> CalcResult? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.contains("."), trimmed.contains(where: \.isLetter), trimmed.count <= 256 {
+            if let facts = CalcDateFacts.evaluate(trimmed, now: now, calendar: calendar) { return facts }
+            if let span = CalcDateSpan.evaluate(trimmed, now: now, calendar: calendar) { return span }
+            if let date = CalcDateTime.evaluate(trimmed, now: now, calendar: calendar) { return date }
+            if let zone = CalcTimeZone.evaluate(trimmed, now: now, calendar: calendar) { return zone }
+        }
         guard !trimmed.isEmpty, trimmed.count <= 256, let query = format.canonical(trimmed) else {
             return nil
         }
@@ -62,6 +68,8 @@ enum CalcEngine {
             return nil
         }
 
+        if let fact = CalcDateFacts.evaluate(query, now: now, calendar: calendar) { return fact }
+        if let span = CalcDateSpan.evaluate(query, now: now, calendar: calendar) { return span }
         if let dateTime = CalcDateTime.evaluate(query, now: now, calendar: calendar) { return dateTime }
 
         // Before tokenizing: `5pm ldn in sf` is words, which the tokenizer would reject.

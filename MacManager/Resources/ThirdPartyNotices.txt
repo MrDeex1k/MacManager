@@ -1009,6 +1009,13 @@ https://github.com/abue-ammar/tinycast/commit/2008ba93c114a594c20b5d72d3ffae8a2a
 CalcTokenizer.swift and CalcRounding.swift adapt the corresponding files in that directory at
 https://github.com/abue-ammar/tinycast/commit/6bf543fc6e2d7b4ef00726fcc4c492e471d116e6
 
+Tinycast calculator dates and zones
+Copyright (C) 2026 Abue Ammar. AGPL-3.0-or-later; used under AGPL-3.0.
+CalcDateTime.swift, CalcDateFacts.swift and CalcZoneSchedule.swift adapt the corresponding files in
+Tinycast/Features/Calculator/Model at https://github.com/abue-ammar/tinycast/commit/2008ba93c114a594c20b5d72d3ffae8a2a26c0a6
+CalcDateSpan.swift adapts Tinycast/Features/Calculator/Model/CalcDateTime.swift at
+https://github.com/abue-ammar/tinycast/commit/6bf543fc6e2d7b4ef00726fcc4c492e471d116e6
+
 Scroll Reverser local source identification adaptation (2026-10-28)
 Source: https://github.com/pilotmoon/Scroll-Reverser/commit/04c167575dec79d2d17bf83948b60b8045aa6720
 Copyright 2011 Nicholas Moore. Apache License 2.0 (full text above).
