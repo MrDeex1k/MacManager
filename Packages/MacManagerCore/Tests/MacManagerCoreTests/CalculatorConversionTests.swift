@@ -139,3 +139,18 @@ import Testing
         #expect(LocalCalculator.result(query, language: "en") == nil, "Query: \(query)")
     }
 }
+
+@Test func calculatorFuelRatiosRemainConvertibleAfterScalarArithmeticAndSplit() {
+    for (query, expected) in [
+        ("(100 mi / 4 gal) * 2 to mpg", "50 mpg"),
+        ("2 * (100 mi / 4 gal) to mpg", "50 mpg"),
+        ("(100 mi / 4 gal) / 2 to mpg", "12.5 mpg"),
+        ("100 mi / 4 gal split 2 to mpg", "12.5 mpg"),
+        ("1 / (100 mi / 4 gal) to l/100km", "9.408583333 L/100km")
+    ] {
+        #expect(LocalCalculator.result(query, language: "en")?.action == .copy(expected), "Query: \(query)")
+    }
+    for query in ["(5 m * 4 m) / 2 to mpg", "2 * (5 m * 4 m) to l/100km"] {
+        #expect(LocalCalculator.result(query, language: "en") == nil)
+    }
+}

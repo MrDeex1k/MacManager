@@ -231,11 +231,13 @@ struct CalcExpressionParser {
         case (.scalar, .scalar):
             return CalcValue(amount: left.effective * right.effective, kind: .scalar)
         case (.scalar, _):
-            return CalcValue(
-                amount: left.effective * right.effective, kind: right.kind)
+            var result = CalcValue(amount: left.effective * right.effective, kind: right.kind)
+            result.isFuelRatio = right.isFuelRatio
+            return result
         case (_, .scalar):
-            return CalcValue(
-                amount: left.effective * right.effective, kind: left.kind)
+            var result = CalcValue(amount: left.effective * right.effective, kind: left.kind)
+            result.isFuelRatio = left.isFuelRatio
+            return result
         case (.unit, .unit), (.unit, .currency), (.currency, .unit):
             return combine(left, right, dividing: false)
         default:
@@ -251,15 +253,19 @@ struct CalcExpressionParser {
         case (.scalar, .scalar):
             return finiteDivision(left.effective, right.effective, kind: .scalar)
         case (.unit, .scalar), (.currency, .scalar):
-            return finiteDivision(left.effective, right.effective, kind: left.kind)
+            var result = finiteDivision(left.effective, right.effective, kind: left.kind)
+            result?.isFuelRatio = left.isFuelRatio
+            return result
         case (.scalar, .unit), (.scalar, .currency):
             guard let unit = arithmeticUnit(right.kind), let inverted = CalcUnitExpression.power(unit, -1),
                 let dimension = inverted.dimension
             else { return nil }
             if inverted.currency != nil { usedCurrencyRate = true }
-            return derived(
+            var result = derived(
                 left.effective / (right.effective * unit.factor), dimension: dimension,
                 unit: CalcUnits.baseUnits[dimension] ?? inverted)
+            result?.isFuelRatio = right.isFuelRatio
+            return result
         case (.unit(let lhs), .unit(let rhs)):
             if !lhs.isCompatible(with: rhs) || lhs.currency != nil || rhs.currency != nil {
                 var result = combine(left, right, dividing: true)
