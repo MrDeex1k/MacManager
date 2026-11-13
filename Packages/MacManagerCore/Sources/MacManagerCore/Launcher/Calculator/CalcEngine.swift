@@ -69,6 +69,11 @@ enum CalcEngine {
 
         guard let tokens = CalcTokenizer.tokenize(query), !tokens.isEmpty else { return nil }
 
+        if tokens.contains(.ident("split")) {
+            return CalcSplit.evaluate(tokens, query: query, rates: rates, region: region)
+        }
+        if let rounding = CalcRounding.evaluate(tokens, query: query, rates: rates) { return rounding }
+
         if let partial = partialResult(
             tokens, query: query, now: now, calendar: calendar, rates: rates, region: region)
         {

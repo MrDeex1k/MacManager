@@ -14,6 +14,7 @@ struct CalcValue {
     var kind: Kind
     var isPercent = false
     var isBoolean = false
+    var isFuelRatio = false
 
     var effective: Double {
         isPercent ? amount / 100 : amount

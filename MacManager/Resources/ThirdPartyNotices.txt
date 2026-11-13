@@ -1001,6 +1001,14 @@ and https://github.com/abue-ammar/tinycast/commit/06f3bc75c7
 Adapted bare units after division and conversion scopes in expressions and function arguments.
 Local adaptation preserves offline evaluation and adds regression tests. No currency feed or fuel-unit catalog was imported.
 
+Tinycast calculator amounts and conversions
+Copyright (C) 2026 Abue Ammar. AGPL-3.0-or-later; used under AGPL-3.0.
+CalcSplit.swift, CalcUnits.swift, CalcValue.swift and CalcExpressionParser.swift adapt the
+corresponding files in Tinycast/Features/Calculator/Model at
+https://github.com/abue-ammar/tinycast/commit/2008ba93c114a594c20b5d72d3ffae8a2a26c0a6
+CalcTokenizer.swift and CalcRounding.swift adapt the corresponding files in that directory at
+https://github.com/abue-ammar/tinycast/commit/6bf543fc6e2d7b4ef00726fcc4c492e471d116e6
+
 Scroll Reverser local source identification adaptation (2026-10-28)
 Source: https://github.com/pilotmoon/Scroll-Reverser/commit/04c167575dec79d2d17bf83948b60b8045aa6720
 Copyright 2011 Nicholas Moore. Apache License 2.0 (full text above).

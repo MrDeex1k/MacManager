@@ -31,6 +31,12 @@ enum CalcUnitCatalog {
             for name in fields[3].split(separator: ",") { table[String(name)] = definition }
         }
 
+        add(UnitDef("mpg", "Miles per Gallon", .fuelEconomy, 1609.344 / 0.003785411784), ["mpg"])
+        add(UnitDef("km/L", "Kilometers per Liter", .fuelEconomy, 1_000_000), ["km/l"])
+        add(UnitDef("L/100km", "Liters per 100 Kilometers", .fuelConsumption, 0.001 / 100_000), ["l/100km"])
+        add(UnitDef("min/km", "Minutes per Kilometer", .compound, 60 / 1000,
+                    dimension: CalcDimension(length: -1, time: 1)), ["min/km"])
+
         for (prefix, name, factor) in [
             ("p", "Pico", 1e-12), ("n", "Nano", 1e-9), ("µ", "Micro", 1e-6), ("m", "Milli", 1e-3),
             ("c", "Centi", 1e-2), ("d", "Deci", 1e-1), ("k", "Kilo", 1e3), ("M", "Mega", 1e6),

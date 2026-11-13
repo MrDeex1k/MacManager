@@ -262,7 +262,9 @@ struct CalcExpressionParser {
                 unit: CalcUnits.baseUnits[dimension] ?? inverted)
         case (.unit(let lhs), .unit(let rhs)):
             if !lhs.isCompatible(with: rhs) || lhs.currency != nil || rhs.currency != nil {
-                return combine(left, right, dividing: true)
+                var result = combine(left, right, dividing: true)
+                result?.isFuelRatio = Set([lhs.category, rhs.category]) == [.volume, .length]
+                return result
             }
             guard lhs.category != .temperature else {
                 return fail("Division of temperature values is not supported.")
@@ -622,6 +624,20 @@ struct CalcExpressionParser {
             return nil
         case .unit(let from):
             if let to = CalcUnits.byName[targetName] ?? compoundTarget(targetName) {
+                if value.isFuelRatio, [.fuelEconomy, .fuelConsumption].contains(to.category),
+                    let fromDimension = from.dimension, let toDimension = to.dimension {
+                    if fromDimension == toDimension {
+                        return CalcValue(amount: CalcQuantity.convertUnit(value.effective, from: from, to: to), kind: .unit(to))
+                    }
+                    if fromDimension.adding(toDimension) == .scalar {
+                        guard let output = CalcUnits.reciprocalValue(value.effective, from: from, to: to) else { return nil }
+                        return CalcValue(amount: output, kind: .unit(to))
+                    }
+                }
+                if CalcUnits.reciprocal(from, to) {
+                    guard let output = CalcUnits.reciprocalValue(value.effective, from: from, to: to) else { return nil }
+                    return CalcValue(amount: output, kind: .unit(to))
+                }
                 guard from.isCompatible(with: to) else {
                     return fail(
                         "Cannot convert \(from.category.displayName) to \(to.category.displayName).")
@@ -676,6 +692,7 @@ struct CalcExpressionParser {
     private mutating func convertedCurrency(
         _ amount: Double, from: CurrencyDef, to: CurrencyDef
     ) -> Double? {
+        if from == to { return amount }
         recordCurrency(from.code)
         recordCurrency(to.code)
         guard let rates else {

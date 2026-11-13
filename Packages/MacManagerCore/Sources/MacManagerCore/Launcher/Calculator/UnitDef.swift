@@ -25,6 +25,8 @@ final class UnitDef: Equatable, Sendable {
 
     func isCompatible(with other: UnitDef) -> Bool {
         if category != .compound, category == other.category { return true }
+        if [.fuelEconomy, .fuelConsumption].contains(category)
+            || [.fuelEconomy, .fuelConsumption].contains(other.category) { return false }
         guard let dimension else { return false }
         return dimension == other.dimension
     }

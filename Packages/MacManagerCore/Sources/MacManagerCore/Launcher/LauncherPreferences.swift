@@ -60,8 +60,11 @@ public enum LocalCalculator {
             ? CalcNumberFormat(decimalSeparator: ",", groupingSeparator: " ") ?? .english : .english
         guard let result = CalcEngine.evaluate(query, now: now, calendar: calendar, format: format),
               case .value(let display, let copy) = result.payload else { return nil }
+        let subtitle = result.targetBadge == "Per Person"
+            ? (language == "pl" ? "Na osobę" : "Per person")
+            : (language == "pl" ? "Kopiuj wynik" : "Copy result")
         return LauncherEntry(id: "calculator:result", title: display,
-            subtitle: language == "pl" ? "Kopiuj wynik" : "Copy result", symbol: "equal.circle",
+            subtitle: subtitle, symbol: "equal.circle",
             action: .copy(copy))
     }
 }
