@@ -547,7 +547,7 @@ struct CalcExpressionParser {
             }
         }
         guard let result = CalcMath.evaluate(name, amounts) else { return nil }
-        return CalcValue(amount: result, kind: keepsUnit ? first.kind : .scalar)
+        return CalcValue(amount: result, kind: keepsUnit && name != "count" ? first.kind : .scalar)
     }
 
     private mutating func parseGrouped() -> CalcValue? {

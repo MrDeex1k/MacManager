@@ -54,8 +54,10 @@ enum CalcEngine {
         _ raw: String, now: Date, calendar: Calendar, rates: CurrencyRates? = nil,
         region: String? = nil, format: CalcNumberFormat = .english
     ) -> CalcResult? {
+        guard raw.count <= 256 else { return nil }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.contains("."), trimmed.contains(where: \.isLetter), trimmed.count <= 256 {
+            if let mixed = CalcMixedUnits.calendarSpan(trimmed, now: now, calendar: calendar) { return mixed }
             if let facts = CalcDateFacts.evaluate(trimmed, now: now, calendar: calendar) { return facts }
             if let span = CalcDateSpan.evaluate(trimmed, now: now, calendar: calendar) { return span }
             if let date = CalcDateTime.evaluate(trimmed, now: now, calendar: calendar) { return date }
@@ -68,6 +70,7 @@ enum CalcEngine {
             return nil
         }
 
+        if let mixed = CalcMixedUnits.calendarSpan(query, now: now, calendar: calendar) { return mixed }
         if let fact = CalcDateFacts.evaluate(query, now: now, calendar: calendar) { return fact }
         if let span = CalcDateSpan.evaluate(query, now: now, calendar: calendar) { return span }
         if let dateTime = CalcDateTime.evaluate(query, now: now, calendar: calendar) { return dateTime }
@@ -75,7 +78,13 @@ enum CalcEngine {
         // Before tokenizing: `5pm ldn in sf` is words, which the tokenizer would reject.
         if let zone = CalcTimeZone.evaluate(query, now: now, calendar: calendar) { return zone }
 
-        guard let tokens = CalcTokenizer.tokenize(query), !tokens.isEmpty else { return nil }
+        let expression = CalcLanguage.unwrap(query)
+        guard let inputTokens = CalcTokenizer.tokenize(expression), !inputTokens.isEmpty else { return nil }
+        let tokens = CalcLanguage.normalize(inputTokens)
+
+        if let statistics = CalcLanguage.statistics(tokens, query: query, rates: rates, region: region) { return statistics }
+        if let finance = CalcFinance.evaluate(inputTokens, query: query, rates: rates) { return finance }
+        if let mixed = CalcMixedUnits.evaluate(tokens, query: query, rates: rates) { return mixed }
 
         if tokens.contains(.ident("split")) {
             return CalcSplit.evaluate(tokens, query: query, rates: rates, region: region)
@@ -110,6 +119,10 @@ enum CalcEngine {
 
         // Typed arithmetic first, so aliases such as `pounds` keep winning in multi-term exprs.
         if let quantity = CalcQuantity.evaluate(tokens, query: query, rates: rates, region: region) {
+            if case .ident(let name)? = tokens.first, let badge = CalcLanguage.statisticBadge(name) {
+                return CalcResult(expression: quantity.expression, sourceBadge: quantity.sourceBadge,
+                                  targetBadge: badge, payload: quantity.payload)
+            }
             return quantity
         }
 
