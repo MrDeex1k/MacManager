@@ -175,7 +175,7 @@ public final class ClipboardService {
                     self.databaseBytes = change.databaseBytes
                     self.failure = nil
                 } catch {
-                    guard token == self.generation, !(error is CancellationError) else { return }
+                    guard token == self.generation, !(error is CancellationError), !(error is ClipboardStagedFile.Skipped) else { return }
                     self.failure = error as? ClipboardFailure ?? .storage
                 }
             }

@@ -18,6 +18,8 @@ Lista kluczy GPU dla M4 Pro w SensorCatalog.swift pochodzi z [Stats](https://git
 
 ## Tinycast: lokalny launcher
 
+Obsługa obrazów ze schowka obok tymczasowych plików w kontenerze aplikacji jest inspirowana zmianą Tinycast [d153da1570](https://github.com/abue-ammar/tinycast/commit/d153da1570). Copyright (C) 2026 Abue Ammar, AGPL-3.0-or-later; użyto na warunkach wersji 3. Lokalna implementacja sprawdza granice ścieżek i symlinki oraz nie zapisuje historii plików.
+
 Źródło: [abue-ammar/tinycast](https://github.com/abue-ammar/tinycast/tree/c5cff8cbb9b7e12ac75c058da9573045c76029b7), rewizja `c5cff8cbb9b7e12ac75c058da9573045c76029b7`. Copyright (C) 2026 Abue Ammar. AGPL-3.0-or-later; adaptacja korzysta z wersji 3.
 
 Przeniesiono `SearchRelevance.swift` (FuzzyMatch, role pól, progi i ranking) oraz `SearchScopes.swift` (zakresy katalogów aplikacji). Z `AppIndex.swift` i `SettingsPaneScanner.swift` zaadaptowano skanowanie, deduplikację bundle ID i identyfikację paneli systemowych w `ApplicationProvider.swift`. Z `HotKeyCenter.swift` pochodzi mechanizm Carbon w `LauncherHotKey.swift`; z `PalettePanel.swift` konfiguracja panelu i zasada ochrony kompozycji tekstu w `LauncherController.swift`.

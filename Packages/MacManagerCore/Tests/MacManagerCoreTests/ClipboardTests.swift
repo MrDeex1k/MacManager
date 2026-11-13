@@ -126,6 +126,68 @@ private func clipboardDirectory() -> URL {
     #expect(!ClipboardPrivacy.shouldSkip(types: ["public.utf8-plain-text"], declaredSource: nil, foregroundSource: nil, exclusions: []))
 }
 
+@Test func clipboardStagedFileClassificationRespectsBoundaries() throws {
+    let home = FileManager.default.homeDirectoryForCurrentUser
+    func eligible(_ url: URL, _ source: String? = "example.app") -> Bool {
+        ClipboardStagedFile(urlString: url.absoluteString, foregroundBundleID: source).isEligible()
+    }
+    let temp = clipboardDirectory()
+    try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: temp) }
+    #expect(eligible(temp.appendingPathComponent("image.png"), nil))
+    let container = home.appendingPathComponent("Library/Containers/example.app/image.png")
+    #expect(eligible(container))
+    #expect(!eligible(container, nil))
+    #expect(!eligible(container, "other.app"))
+    #expect(!eligible(container, "../example.app"))
+    #expect(!eligible(home.appendingPathComponent("Documents/image.png")))
+    #expect(!eligible(home.appendingPathComponent("Library/Containers/example.app.evil/image.png")))
+    #expect(!ClipboardStagedFile(urlString: "https://example.com/image.png", foregroundBundleID: nil).isEligible())
+    let escape = temp.appendingPathComponent("escape")
+    try FileManager.default.createSymbolicLink(at: escape, withDestinationURL: home)
+    #expect(!eligible(escape.appendingPathComponent("Documents/image.png")))
+    #expect(!eligible(URL(fileURLWithPath: "/tmp/../../Users/example/image.png")))
+}
+
+@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["MM_SYSTEM_TESTS"] == "1", "Requires named pasteboard access"))
+func clipboardCapturesOnlyStagedFileImages() throws {
+    let board = NSPasteboard(name: .init("MacManagerTests-\(UUID().uuidString)"))
+    defer { board.releaseGlobally() }
+    var foreground: String? = "example.app"
+    let adapter = SystemClipboardPasteboard(pasteboard: board, foregroundBundleID: { foreground })
+    let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2,
+        bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+    let png = try #require(bitmap.representation(using: .png, properties: [:]))
+    func write(_ url: URL, pixels: Data? = nil, marker: String? = nil) {
+        let item = NSPasteboardItem()
+        item.setString(url.absoluteString, forType: .fileURL)
+        item.setString("filename.png", forType: .string)
+        if let pixels { item.setData(pixels, forType: .png) }
+        if let marker { item.setData(Data(), forType: .init(marker)) }
+        board.clearContents()
+        #expect(board.writeObjects([item]))
+    }
+    let temp = clipboardDirectory().appendingPathComponent("image.png")
+    write(temp, pixels: png)
+    guard case .content(let raw) = adapter.capture(exclusions: []) else { Issue.record("Expected staged image"); return }
+    let normalized = try raw.normalized()
+    #expect(normalized.kind == .image && normalized.thumbnail != nil)
+    write(temp)
+    guard case .skipped = adapter.capture(exclusions: []) else { Issue.record("File without pixels was captured"); return }
+    write(temp, pixels: png, marker: "org.nspasteboard.ConcealedType")
+    guard case .skipped = adapter.capture(exclusions: []) else { Issue.record("Concealed image was captured"); return }
+    write(temp, pixels: png)
+    guard case .skipped = adapter.capture(exclusions: ["example.app"]) else { Issue.record("Excluded app was captured"); return }
+    foreground = "com.apple.finder"
+    guard case .skipped = adapter.capture(exclusions: []) else { Issue.record("Finder file was captured"); return }
+    foreground = "example.app"
+    write(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/image.png"), pixels: png)
+    guard case .content(let file) = adapter.capture(exclusions: []) else { Issue.record("Expected deferred classification"); return }
+    #expect(throws: ClipboardStagedFile.Skipped.self) { try file.normalized() }
+    write(temp, pixels: Data(count: 40_000_001))
+    guard case .rejected(.tooLarge) = adapter.capture(exclusions: []) else { Issue.record("Oversized image was accepted"); return }
+}
+
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["MM_SYSTEM_TESTS"] == "1", "Requires MM_SYSTEM_TESTS=1 and system services access")) func clipboardAdapterRoundTripsSyntheticTextAndImageWithoutGeneralClipboard() throws {
     let board = NSPasteboard(name: .init("MacManagerTests-\(UUID().uuidString)"))
     defer { board.releaseGlobally() }

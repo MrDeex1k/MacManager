@@ -225,6 +225,10 @@ SOFTWARE.
 
 
 Tinycast launcher adaptations
+Staged clipboard image handling is inspired by Tinycast commit d153da1570.
+Copyright (C) 2026 Abue Ammar. AGPL-3.0-or-later; used under version 3.
+Source: https://github.com/abue-ammar/tinycast/commit/d153da1570
+Mac Manager validates path boundaries and symlinks and does not store file history.
 Source: https://github.com/abue-ammar/tinycast/tree/c5cff8cbb9b7e12ac75c058da9573045c76029b7
 Copyright (C) 2026 Abue Ammar. AGPL-3.0-or-later, used under version 3.
 
