@@ -1654,6 +1654,13 @@
         }
       }
     },
+    "scroll.status.executableReplaced": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "App was replaced or removed. Scroll reversal is off; reopen the app." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Aplikacja została zastąpiona lub usunięta. Odwracanie przewijania jest wyłączone; otwórz aplikację ponownie." } }
+      }
+    },
     "scroll.status.off": {
       "extractionState": "manual",
       "localizations": {

@@ -8,6 +8,8 @@ final class ScrollDriver: ScrollDriving {
     private var worker: ScrollTapWorker?
     private var axes = ScrollAxes()
     private var requestingInput = false
+    private let watcher: any ExecutableWatching
+    init(watcher: any ExecutableWatching) { self.watcher = watcher }
     var accessibilityGranted: Bool { AXIsProcessTrusted() }
     var inputMonitoringGranted: Bool { CGPreflightListenEventAccess() }
     var permission: ScrollPermission {
@@ -17,8 +19,12 @@ final class ScrollDriver: ScrollDriving {
     var state: ScrollDriverState { worker?.state ?? .stopped }
 
     func start() {
-        guard worker == nil else { return }
-        let worker = ScrollTapWorker(onStateChange: { [weak self] in self?.onStateChange?() })
+        guard worker == nil, !watcher.check() else { return }
+        let worker = ScrollTapWorker(onStateChange: { [weak self] in self?.onStateChange?() },
+            requestRecovery: { [weak self] worker, gesture in
+                guard let self, self.worker === worker, !self.watcher.check() else { return }
+                worker.finishRecovery(gesture: gesture)
+            })
         self.worker = worker
         worker.setAxes(axes)
         worker.start()
@@ -57,12 +63,15 @@ final class ScrollDriver: ScrollDriving {
 
 /// The lock protects both taps and the classification shared by their callbacks.
 /// Keeping it locked during transformation makes stop() a barrier for event modification.
-private final class ScrollTapWorker: @unchecked Sendable {
+final class ScrollTapWorker: @unchecked Sendable {
     private let lock = NSLock()
     private var wanted = true
     private let onStateChange: @MainActor @Sendable () -> Void
-    init(onStateChange: @escaping @MainActor @Sendable () -> Void) {
+    private let requestRecovery: @MainActor @Sendable (ScrollTapWorker, Bool) -> Void
+    init(onStateChange: @escaping @MainActor @Sendable () -> Void,
+         requestRecovery: @escaping @MainActor @Sendable (ScrollTapWorker, Bool) -> Void) {
         self.onStateChange = onStateChange
+        self.requestRecovery = requestRecovery
     }
     private var reported: ScrollDriverState = .starting {
         didSet {
@@ -79,6 +88,7 @@ private final class ScrollTapWorker: @unchecked Sendable {
     private let sourceResolver = ScrollSourceResolver()
     private var recovery = ScrollTapRecovery()
     private var axes = ScrollAxes()
+    private var recoveryPending = false
 
     func setAxes(_ axes: ScrollAxes) { lock.withLock { self.axes = axes } }
 
@@ -184,13 +194,19 @@ private final class ScrollTapWorker: @unchecked Sendable {
             lock.withLock { if wanted { reported = .failed } }
             return
         }
-        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap,
-                                         options: .defaultTap, eventsOfInterest: 1 << CGEventType.scrollWheel.rawValue,
-                                         callback: Self.scrollCallback, userInfo: Unmanaged.passUnretained(self).toOpaque()) else {
+        // Serialize creation with stop so a queued worker cannot install a tap after invalidation.
+        let created = lock.withLock { () -> CFMachPort? in
+            guard wanted else { return nil }
+            let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap,
+                                        options: .defaultTap, eventsOfInterest: 1 << CGEventType.scrollWheel.rawValue,
+                                        callback: Self.scrollCallback, userInfo: Unmanaged.passUnretained(self).toOpaque())
+            self.tap = tap
+            return tap
+        }
+        guard let tap = created else {
             lock.withLock { if wanted { reported = .failed } }
             return
         }
-        lock.withLock { self.tap = tap }
         defer {
             lock.withLock { self.tap = nil }
             CGEvent.tapEnable(tap: tap, enable: false)
@@ -215,7 +231,7 @@ private final class ScrollTapWorker: @unchecked Sendable {
                     return
                 }
                 if wanted && (result == .finished || !CFMachPortIsValid(tap) || !CFMachPortIsValid(gestureTap)
-                    || !CGEvent.tapIsEnabled(tap: tap) || !CGEvent.tapIsEnabled(tap: gestureTap)) {
+                    || (!recoveryPending && (!CGEvent.tapIsEnabled(tap: tap) || !CGEvent.tapIsEnabled(tap: gestureTap)))) {
                     wanted = false
                     reported = .interrupted
                 }
@@ -235,11 +251,11 @@ private final class ScrollTapWorker: @unchecked Sendable {
                 }
             }
             if type == .tapDisabledByTimeout {
-                if let disabledTap = isGestureTap ? gestureTap : tap,
+                if !recoveryPending, let disabledTap = isGestureTap ? gestureTap : tap,
                    CFMachPortIsValid(disabledTap), recovery.shouldRetry(at: MetricsTime.now()) {
-                    CGEvent.tapEnable(tap: disabledTap, enable: true)
-                    classifier = ScrollSourceClassifier()
-                    sourceResolver.reset()
+                    recoveryPending = true
+                    let request = requestRecovery
+                    DispatchQueue.main.async { [self] in request(self, isGestureTap) }
                 } else {
                     wanted = false
                     reported = .interrupted
@@ -261,6 +277,26 @@ private final class ScrollTapWorker: @unchecked Sendable {
                     identified: sourceResolver.resolve(ScrollOrigin(event: event), at: now), at: now)
                 ScrollEventTransformer.reverse(event, source: source, axes: axes)
             }
+        }
+    }
+
+    /// Called only after the main actor has checked identity. The stop gate is checked again
+    /// on the owning run loop, so queued recovery cannot revive an invalidated worker.
+    func finishRecovery(gesture: Bool) {
+        let resume: @Sendable () -> Void = { [self] in
+            lock.withLock {
+                guard wanted, recoveryPending, let disabledTap = gesture ? gestureTap : tap,
+                      CFMachPortIsValid(disabledTap) else { return }
+                recoveryPending = false
+                CGEvent.tapEnable(tap: disabledTap, enable: true)
+                classifier = ScrollSourceClassifier()
+                sourceResolver.reset()
+            }
+        }
+        if gesture { resume() }
+        else if let loop = lock.withLock({ runLoop }) {
+            CFRunLoopPerformBlock(loop, CFRunLoopMode.defaultMode.rawValue, resume)
+            CFRunLoopWakeUp(loop)
         }
     }
 }

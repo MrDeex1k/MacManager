@@ -2,7 +2,7 @@ import Observation
 
 public enum ScrollPermission: Sendable { case accessibility, inputMonitoring, granted }
 public enum ScrollDriverState: Sendable { case stopped, starting, active, interrupted, failed }
-public enum ScrollStatus: String, Sendable { case off, permissionRequired, inputMonitoringRequired, starting, active, suspended, interrupted, failed }
+public enum ScrollStatus: String, Sendable { case off, permissionRequired, inputMonitoringRequired, starting, active, suspended, interrupted, failed, executableReplaced }
 
 @MainActor
 public protocol ScrollDriving: AnyObject {
@@ -70,7 +70,7 @@ public final class ScrollService {
     /// Starts a stopped driver only when reversal is requested and both permissions are granted.
     public func refresh() {
         guard !terminated else { return }
-        guard !executableInvalidated else { driver.stop(); status = .failed; return }
+        guard !executableInvalidated else { driver.stop(); status = .executableReplaced; return }
         accessibilityGranted = driver.accessibilityGranted
         inputMonitoringGranted = driver.inputMonitoringGranted
         guard wantsReversal else { driver.stop(); status = .off; return }
@@ -115,7 +115,7 @@ public final class ScrollService {
         guard !terminated, !executableInvalidated else { return }
         executableInvalidated = true
         driver.stop()
-        status = .failed
+        status = .executableReplaced
     }
 
     /// Reconciles the driver after a session change while retaining the user's axis preferences.

@@ -216,7 +216,7 @@ private final class FakeScrollDriver: ScrollDriving {
     service.setEnabled(false)
     service.setEnabled(true)
     service.refresh()
-    #expect(service.enabled && service.status == .failed)
+    #expect(service.enabled && service.status == .executableReplaced)
     #expect(driver.starts == 1 && driver.state == .stopped && driver.requests == 0)
 }
 
