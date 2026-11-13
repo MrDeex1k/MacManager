@@ -85,13 +85,13 @@ public struct MetricsHistory: Sendable {
             switch sensor {
             case .cpuTemperature:
                 guard let value = sensors.cpuTemperature else { return nil }
-                return (value, sensors.catalog.cpuKeys.joined(separator: ","))
+                return (value, "\(String(describing: sensors.catalog.identity))|\(String(describing: sensors.catalog.profile))")
             case .gpuTemperature:
                 guard let value = sensors.gpuTemperature else { return nil }
                 let contributingKeys = sensors.catalog.gpuKeys.filter { key in
                     sensors.readings.contains { $0.sensor.key == key && $0.value != nil }
                 }
-                return (value, contributingKeys.joined(separator: ","))
+                return (value, "\(String(describing: sensors.catalog.identity))|\(String(describing: sensors.catalog.profile))|\(contributingKeys.joined(separator: ","))")
             case .fan(let index):
                 guard (0..<16).contains(index), case .fans(let count) = sensors.fans,
                       index < count else { return nil }

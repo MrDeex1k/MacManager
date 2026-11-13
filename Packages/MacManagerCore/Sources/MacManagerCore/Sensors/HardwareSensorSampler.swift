@@ -23,16 +23,20 @@ public struct HardwareSensorSnapshot: Sendable {
 
     public static let empty = Self(uptime: 0, fans: .unavailable, readings: [], isSampled: false)
     public var hasValues: Bool { readings.contains { $0.value != nil } }
-    public var cpuTemperature: Double? { average(keys: catalog.cpuKeys) }
-    public var gpuTemperature: Double? { average(keys: catalog.gpuKeys) }
+    public var cpuTemperature: Double? { aggregate(catalog.profile?.cpu) }
+    public var gpuTemperature: Double? { aggregate(catalog.profile?.gpu) }
     public var availableGPUCount: Int {
         readings.filter { catalog.gpuKeys.contains($0.sensor.key) && $0.value != nil }.count
     }
-    private func average(keys: [String]) -> Double? {
-        guard !isStale else { return nil }
-        let values = readings.filter { keys.contains($0.sensor.key) }.compactMap(\.value)
+    private func aggregate(_ group: SensorProfile.Group?) -> Double? {
+        guard !isStale, let group else { return nil }
+        let values = readings.filter { group.keys.contains($0.sensor.key) }.compactMap(\.value)
         guard !values.isEmpty else { return nil }
-        return values.reduce(0, +) / Double(values.count)
+        switch group.aggregation {
+        case .dieReading: return values.first
+        case .coreMean: return values.reduce(0, +) / Double(values.count)
+        case .coreMaximum: return values.max()
+        }
     }
     public func stale() -> Self {
         Self(uptime: uptime, fans: fans, readings: readings.map {
@@ -48,7 +52,9 @@ public actor HardwareSensorSampler {
     private var connection: UInt32 = 0
     private var metadata: [UInt32: MMSMCKeyInfo] = [:]
     private var codes: [String: UInt32] = [:]
-    private var catalogKeys: [String] = []
+    private var cachedCatalog: SensorCatalog?
+    // Missing metadata is retried after a bounded number of requested samples.
+    private var retryAfter: [UInt32: Int] = [:]
     private var sortedKeys: [String] = []
     public init() { reader = SystemSMCReader() }
     init(reader: any SMCReading) { self.reader = reader }
@@ -58,23 +64,44 @@ public actor HardwareSensorSampler {
         if connection != 0 { reader.close(connection) }
         connection = 0
         metadata.removeAll()
+        retryAfter.removeAll()
     }
 
     public func sample(catalog: SensorCatalog, request: MetricSamplingRequest = .full) -> HardwareSensorSnapshot {
         let uptime = MetricsTime.now()
-        if catalogKeys != catalog.temperatureKeys {
-            catalogKeys = catalog.temperatureKeys
-            sortedKeys = Array(Set(catalogKeys)).sorted()
+        if cachedCatalog != catalog {
+            cachedCatalog = catalog
+            sortedKeys = Array(Set(catalog.temperatureKeys)).sorted()
             codes.removeAll()
             metadata.removeAll()
+            retryAfter.removeAll()
         }
         let keys = sortedKeys.filter { (request.cpuTemperature && catalog.cpuKeys.contains($0)) || (request.gpuTemperature && catalog.gpuKeys.contains($0)) }
         let requested = request.cpuTemperature || request.gpuTemperature || request.fans || request.kinds.contains(.power)
         let isTemperatureAndFanSample = request.cpuTemperature && request.gpuTemperature && request.fans
-        guard !keys.isEmpty || request.fans || request.kinds.contains(.power) else {
+        func codeForKey(_ key: String) -> UInt32? {
+            let bytes = Array(key.utf8)
+            guard bytes.count == 4, bytes.allSatisfy({ $0 >= 32 && $0 <= 126 }) else { return nil }
+            return bytes.reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+        }
+        var candidates = keys
+        if request.fans { candidates.append("FNum") }
+        if request.kinds.contains(.power) { candidates.append("PSTR") }
+        var deferred: Set<UInt32> = []
+        for code in Set(candidates.compactMap(codeForKey)) {
+            if let remaining = retryAfter[code], remaining > 0 {
+                deferred.insert(code); retryAfter[code] = remaining - 1
+            }
+        }
+        guard !candidates.isEmpty else {
             reset()
             return HardwareSensorSnapshot(uptime: uptime, fans: .unavailable, readings: [], catalog: catalog,
                                           isSampled: requested)
+        }
+        guard candidates.contains(where: { key in codeForKey(key).map { !deferred.contains($0) } ?? false }) else {
+            return HardwareSensorSnapshot(uptime: uptime, fans: .unavailable, readings: keys.map {
+                HardwareSensorReading(sensor: .init(key: $0, kind: .temperature), rawValue: nil)
+            }, catalog: catalog, isTemperatureAndFanSample: isTemperatureAndFanSample)
         }
         guard connection != 0 || reader.open(&connection) == 0 else {
             connection = 0
@@ -83,7 +110,11 @@ public actor HardwareSensorSampler {
             }, catalog: catalog, isTemperatureAndFanSample: isTemperatureAndFanSample)
         }
         var successfulReads = 0
-        defer { if successfulReads == 0 { reset() } }
+        defer {
+            if successfulReads == 0, connection != 0 {
+                reader.close(connection); connection = 0; metadata.removeAll()
+            }
+        }
         func read(_ key: String) -> Double? {
             let code: UInt32
             if let cached = codes[key] { code = cached }
@@ -93,15 +124,25 @@ public actor HardwareSensorSampler {
                 code = bytes.reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
                 codes[key] = code
             }
+            if deferred.contains(code) { return nil }
+            // Fan keys are discovered after FNum and have the same bounded retry policy.
+            if !candidates.contains(key), let remaining = retryAfter[code], remaining > 0 {
+                retryAfter[code] = remaining - 1
+                return nil
+            }
             var info = metadata[code] ?? MMSMCKeyInfo()
             var value = Double.nan
             let result = reader.read(connection, key: code, info: &info, value: &value)
             metadata[code] = info.length == 0 ? nil : info
-            guard result == 0 else { return nil }
+            guard result == 0 else {
+                if info.length == 0 { retryAfter[code] = 29 }
+                return nil
+            }
+            retryAfter[code] = nil
             successfulReads += 1
             return value
         }
-        let power = request.kinds.contains(.power) ? read("PSTR").flatMap { $0 >= 0 ? $0 : nil } : nil
+        let power = request.kinds.contains(.power) ? read("PSTR").flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } : nil
         let fans = FanInventory(rawCount: request.fans ? read("FNum") : nil)
         var readings = keys.map {
             HardwareSensorReading(sensor: .init(key: $0, kind: .temperature), rawValue: read($0))

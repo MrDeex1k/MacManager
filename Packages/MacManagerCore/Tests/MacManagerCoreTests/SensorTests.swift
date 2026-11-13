@@ -117,3 +117,18 @@ import MMHardware
     service.setSuspended(true)
     #expect(service.snapshot.sensors.readings.allSatisfy { $0.value == nil })
 }
+
+@Test func processorIdentityRequiresExactGenerationAndVariant() {
+    for generation in AppleSiliconIdentity.Generation.allCases {
+        for variant in AppleSiliconIdentity.Variant.allCases {
+            let suffix = variant == .base ? "" : " \(variant.rawValue)"
+            let identity = AppleSiliconIdentity(processor: "Apple M\(generation.rawValue)\(suffix)")
+            #expect(identity?.generation == generation && identity?.variant == variant)
+            #expect(SensorCatalog(processor: "Apple M\(generation.rawValue)\(suffix)").supported ==
+                    (generation == .m4 && variant == .pro))
+        }
+    }
+    for invalid in ["", "Apple M10", "Apple M1 Pro Max", "Apple M7", "Apple M04 Pro", "Apple M4 pro", " Apple M4 Pro", "Apple  M4 Pro"] {
+        #expect(AppleSiliconIdentity(processor: invalid) == nil)
+    }
+}
