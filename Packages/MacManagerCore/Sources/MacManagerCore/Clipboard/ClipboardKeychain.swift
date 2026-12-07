@@ -29,8 +29,43 @@ protocol ClipboardKeychainBackend: Sendable {
     func add(_ attributes: [String: Any]) -> OSStatus
 }
 
+/// The process-wide Keychain user interaction switch.
+private protocol KeychainInteractionSwitch: Sendable {
+    func isAllowed() -> Bool?
+    func setAllowed(_ allowed: Bool) -> OSStatus
+}
+
+/// SecKeychain is deprecated, but nothing replaces this switch for the file-based Keychain.
+/// Its use is confined here and reached only through `KeychainInteractionSwitch`.
+private struct DeprecatedKeychainInteractionSwitch: KeychainInteractionSwitch {
+    @available(macOS, deprecated: 10.10)
+    func isAllowed() -> Bool? {
+        var allowed = DarwinBoolean(true)
+        return SecKeychainGetUserInteractionAllowed(&allowed) == errSecSuccess ? allowed.boolValue : nil
+    }
+    @available(macOS, deprecated: 10.10)
+    func setAllowed(_ allowed: Bool) -> OSStatus { SecKeychainSetUserInteractionAllowed(allowed) }
+}
+
 struct SystemClipboardKeychainBackend: ClipboardKeychainBackend {
+    /// Serializes the process-wide Keychain interaction switch around each read.
+    private static let interactionLock = NSLock()
+    private static let interaction: any KeychainInteractionSwitch = DeprecatedKeychainInteractionSwitch()
+
+    /// Reads with Keychain user interaction disabled. In the file-based Keychain neither an
+    /// `LAContext` with `interactionNotAllowed` nor `kSecUseAuthenticationUIFail` suppresses
+    /// the ACL dialog shown when the item does not trust the running build, for example after
+    /// an ad hoc rebuild (verified on macOS 27.2). With interaction disabled the read fails
+    /// with errSecAuthFailed instead, so a build is never granted the key through a prompt
+    /// the user did not expect. The switch is process-wide and deprecated. It is held only for
+    /// this read and then restored, and this type is the only Keychain client in the process.
     func copy(_ query: [String: Any]) -> (OSStatus, Data?) {
+        Self.interactionLock.lock()
+        defer { Self.interactionLock.unlock() }
+        let previous = Self.interaction.isAllowed() ?? true
+        // Fail closed: never read while a dialog could still appear.
+        guard Self.interaction.setAllowed(false) == errSecSuccess else { return (errSecInteractionNotAllowed, nil) }
+        defer { _ = Self.interaction.setAllowed(previous) }
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
         return (status, item as? Data)
@@ -74,7 +109,9 @@ struct SecureEnclaveClipboardKEM: ClipboardKEM {
 /// file-based Keychain stores only the versioned envelope (opaque enclave key representation,
 /// encapsulated secret, wrapped data key) as a generic password, account
 /// `clipboard-history-v2`, never synchronizable. The envelope cannot be opened on another Mac
-/// or while this one is locked. It works in ad hoc builds; there is no software fallback.
+/// or while this one is locked. There is no software fallback. Reads never show a Keychain
+/// prompt, so a build the item's access list does not trust (for example a new ad hoc build)
+/// gets errSecAuthFailed and the key stays unavailable instead of being replaced.
 ///
 /// v1 (read-only): a Secure Enclave P256 key-agreement envelope in the file-based Keychain,
 /// account `clipboard-history-v1`. It is read only to migrate or display older history and

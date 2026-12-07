@@ -14,6 +14,8 @@ import Testing
 private final class MigrationKeys: ClipboardKeyProviding {
     struct State {
         var currentAvailable = true
+        /// The current key does not exist yet; a request that permits creation creates it.
+        var currentMissing = false
         var legacyAvailable = true
         var createRequests: [Bool] = []
         var legacyReads = 0
@@ -26,7 +28,8 @@ private final class MigrationKeys: ClipboardKeyProviding {
     func key(createIfMissing: Bool) throws -> SymmetricKey {
         let available = state.withLock { state in
             state.createRequests.append(createIfMissing)
-            return state.currentAvailable
+            if state.currentMissing && createIfMissing { state.currentMissing = false; state.currentAvailable = true }
+            return state.currentAvailable && !state.currentMissing
         }
         guard available else { throw ClipboardFailure.keyUnavailable }
         return current
@@ -211,10 +214,10 @@ private func text(_ content: ClipboardRestoredContent) -> String? { String(data:
     #expect(try store.v1Files(id) == originals)
     await repository.setMemoryAccessAllowed(true)
 
-    // Leftover v2 files of a v1 row are not authoritative. They block creating a new key...
-    let blocked = try await repository.load(preferences: .init(), now: now)
-    #expect(keys.state.withLock { $0.createRequests } == [false])
-    #expect(blocked.entries.first?.text == "interrupted")
+    // Leftover v2 files of a v1 row are not authoritative, so they do not protect a key...
+    let resumed = try await repository.load(preferences: .init(), now: now)
+    #expect(keys.state.withLock { $0.createRequests } == [true])
+    #expect(resumed.entries.first?.text == "interrupted")
     // ...and are replaced by a verified copy before the row switches. The originals are
     // removed only after the switch and a second verification.
     #expect(try store.stored()[id]?.format == .v2)
@@ -275,6 +278,13 @@ private func text(_ content: ClipboardRestoredContent) -> String? { String(data:
     defer { service.stop() }
     #expect(service.entries.map(\.text) == ["read only"])
     #expect(service.failure == .keyUnavailable && service.pollingSeconds == 5)
+    pasteboard.changeCount += 1
+    service.poll()
+    #expect(pasteboard.captures == 0)
+    // Restoring older history needs only the legacy key. It does not prove the current key is
+    // available, so capture stays stopped and the slow retry continues.
+    #expect(await service.restore(id))
+    #expect(service.failure == .keyUnavailable && service.pollingSeconds == 5 && service.status == .unavailable)
     pasteboard.changeCount += 1
     service.poll()
     #expect(pasteboard.captures == 0)
@@ -428,6 +438,82 @@ private func text(_ content: ClipboardRestoredContent) -> String? { String(data:
     #expect(newerKeys.state.withLock { $0.createRequests.isEmpty && $0.legacyReads == 0 })
 }
 
+@Test func clipboardMissingLegacyKeyKeepsCurrentHistoryVisible() async throws {
+    let store = try LegacyStore()
+    defer { try? FileManager.default.removeItem(at: store.directory) }
+    let now = Date(timeIntervalSince1970: 1_000_000)
+    let legacy = try store.add("older", at: now.addingTimeInterval(-1))
+    let keys = MigrationKeys(legacy: store.key)
+    let repository = ClipboardRepository(directory: store.directory, keys: keys)
+    var settings = ClipboardPreferences(); settings.maximumDays = 30
+    // A v2 record next to a v1 record that has not been migrated yet.
+    let inserted = try #require(try await repository.insert(ClipboardContent(kind: .text, data: Data("newer".utf8)),
+                                                            preferences: settings, now: now).inserted)
+    let originals = try store.v1Files(legacy)
+    keys.set(legacy: false)
+
+    let library = try await repository.load(preferences: settings, now: now)
+    #expect(library.currentKeyAvailable)
+    #expect(library.entries.first { $0.id == inserted.id }.map { !$0.damaged && $0.text == "newer" } == true)
+    // The v1 record cannot be read, so it is listed as damaged and left untouched.
+    #expect(library.entries.first { $0.id == legacy }?.damaged == true)
+    #expect(try store.stored()[legacy]?.format == .v1)
+    #expect(try store.v1Files(legacy) == originals)
+    #expect(text(try await repository.restore(inserted.id, preferences: settings, now: now)) == "newer")
+
+    keys.set(legacy: true)
+    let recovered = try await repository.load(preferences: settings, now: now, reusing: library.entries)
+    #expect(recovered.entries.allSatisfy { !$0.damaged })
+    #expect(recovered.entries.map(\.text) == ["newer", "older"])
+    #expect(try store.stored()[legacy]?.format == .v2)
+}
+
+@Test func clipboardInterruptedMigrationWithoutAKeyCreatesOneAndResumes() async throws {
+    let store = try LegacyStore()
+    defer { try? FileManager.default.removeItem(at: store.directory) }
+    let now = Date(timeIntervalSince1970: 1_000_000)
+    let id = try store.add("staged", at: now)
+    // Leftovers of an interrupted migration whose v2 key was later lost.
+    try Data("stale".utf8).write(to: store.payloads.fileURL(id, role: .payload, format: .v2))
+    try Data("partial".utf8).write(to: store.payloads.fileURL(id, role: .preview, format: .v2).appendingPathExtension("pending"))
+    let keys = MigrationKeys(legacy: store.key)
+    keys.state.withLock { $0.currentMissing = true }
+
+    let library = try await ClipboardRepository(directory: store.directory, keys: keys).load(preferences: .init(), now: now)
+    #expect(keys.state.withLock { $0.createRequests } == [true])
+    #expect(library.currentKeyAvailable)
+    #expect(library.entries.map(\.text) == ["staged"])
+    #expect(try store.stored()[id]?.format == .v2)
+    #expect(try store.v1Files(id).isEmpty)
+}
+
+@Test func clipboardUnattributedCurrentCiphertextStillProtectsAMissingKey() async throws {
+    let store = try LegacyStore()
+    defer { try? FileManager.default.removeItem(at: store.directory) }
+    let now = Date(timeIntervalSince1970: 1_000_000)
+    let id = try store.add("kept", at: now)
+    // v2 ciphertext that no v1 record owns may belong to a lost key and must keep it protected.
+    for name in ["\(UUID().uuidString).payload2", "\(id.uuidString).extra.preview2.pending", "notes.payload2"] {
+        try Data("unknown".utf8).write(to: store.directory.appendingPathComponent(name))
+        let keys = MigrationKeys(legacy: store.key)
+        keys.state.withLock { $0.currentMissing = true }
+        let library = try await ClipboardRepository(directory: store.directory, keys: keys).load(preferences: .init(), now: now)
+        #expect(keys.state.withLock { $0.createRequests } == [false])
+        #expect(!library.currentKeyAvailable && library.entries.map(\.text) == ["kept"])
+        #expect(try store.stored()[id]?.format == .v1)
+        // Orphan cleanup may already have removed it.
+        try? FileManager.default.removeItem(at: store.directory.appendingPathComponent(name))
+    }
+}
+
+@Test func clipboardDirectorySynchronizationFailsClosed() throws {
+    let store = try LegacyStore()
+    defer { try? FileManager.default.removeItem(at: store.directory) }
+    try store.payloads.synchronizeDirectory()
+    let missing = ClipboardPayloadStore(directory: store.directory.appendingPathComponent("missing"))
+    #expect(throws: ClipboardFailure.storage) { try missing.synchronizeDirectory() }
+}
+
 @MainActor private final class MigrationPasteboard: ClipboardPasteboard {
     var changeCount = 0
     var access = ClipboardAccess.allowed
@@ -567,8 +653,14 @@ private func envelope(wrapping key: Data, kem: FakeKEM) throws -> Data {
     let stored = try #require(added.value)
     let decoded = try JSONDecoder().decode(ClipboardKeychain.Envelope.self, from: stored)
     #expect(decoded.version == 2 && decoded.encapsulated.count == 1_088 && decoded.wrappedKey.count == 40)
-    // The data key itself is never stored.
-    #expect(stored.range(of: bytes(created)) == nil && !stored.base64EncodedString().contains(bytes(created).base64EncodedString()))
+    // The data key itself is never stored: not as raw bytes, and not as a base64 JSON value
+    // in an extra field.
+    #expect(stored.range(of: bytes(created)) == nil)
+    let fields = try #require(try JSONSerialization.jsonObject(with: stored) as? [String: Any])
+    #expect(Set(fields.keys) == ["version", "enclaveKey", "encapsulated", "wrappedKey"])
+    let keyText = bytes(created).base64EncodedString()
+    #expect(!fields.values.contains { ($0 as? String)?.contains(keyText) == true })
+    #expect(String(decoding: stored, as: UTF8.self).range(of: keyText) == nil)
 
     // Later reads unwrap the same item and never add or create another key.
     #expect(bytes(try provider.key(createIfMissing: true)) == bytes(created))

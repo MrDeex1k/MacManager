@@ -60,13 +60,27 @@ struct ClipboardPayloadStore {
         }
     }
 
-    /// True if any v2 ciphertext, finished or pending, exists. Its key must then never be replaced.
-    func containsCurrentFormatFiles() throws -> Bool {
+    /// True if any v2 ciphertext, finished or pending, exists whose name does not belong to one
+    /// of `staging`. Its key must then never be replaced.
+    func containsCurrentFormatFiles(excluding staging: Set<UUID> = []) throws -> Bool {
         let current = Set(ClipboardPayloadRole.allCases.map { ClipboardCipherFormat.v2.fileExtension($0) })
         return try files.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).contains { url in
-            current.contains(url.pathExtension)
-                || (url.pathExtension == "pending" && current.contains(url.deletingPathExtension().pathExtension))
+            let name = url.pathExtension == "pending" ? url.deletingPathExtension() : url
+            guard current.contains(name.pathExtension) else { return false }
+            // Only an exact `<id>.<extension>` name is attributed to a record.
+            guard let id = UUID(uuidString: name.deletingPathExtension().lastPathComponent) else { return true }
+            return !staging.contains(id)
         }
+    }
+
+    /// Makes completed renames in the directory durable. Called before SQLite refers to a new
+    /// file and before any older copy is removed.
+    func synchronizeDirectory() throws {
+        let descriptor = Darwin.open(directory.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard descriptor >= 0 else { throw ClipboardFailure.storage }
+        defer { close(descriptor) }
+        // F_FULLFSYNC flushes the drive cache too; fall back to fsync where it is unsupported.
+        guard fcntl(descriptor, F_FULLFSYNC) == 0 || fsync(descriptor) == 0 else { throw ClipboardFailure.storage }
     }
 
     func exists(_ id: UUID, role: ClipboardPayloadRole, format: ClipboardCipherFormat) -> Bool {

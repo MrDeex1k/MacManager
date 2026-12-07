@@ -76,7 +76,7 @@ Keep useful text and images within reach, with search, previews and restore in t
 
 If a restore fails in the main window, the entry details stay open so you can retry. The island labels damaged entries and disables their restore action.
 
-History saved by an earlier version is re-encrypted with the new key the next time you open it while unlocked. Each original copy is removed only after its new copy has been read back and verified; an original whose new copy does not verify is kept. If the new key is unavailable, older history stays readable but new copies are not saved.
+History saved by an earlier version is re-encrypted with the new key the next time you open it while unlocked. Each original copy is removed only after its new copy has been read back and verified; an original whose new copy does not verify is kept. If the new key is unavailable before any history is re-encrypted, older history stays readable but new copies are not saved. After some history is re-encrypted, clipboard history does not open until the new key is available.
 
 After this upgrade, earlier versions cannot open clipboard history. They report a storage error instead of reading or changing it, so going back to an earlier version means clipboard history is unavailable until you update again.
 
@@ -145,7 +145,7 @@ xcodebuild -project MacManager.xcodeproj -scheme MacManager \
 open /tmp/macmanager-app-build/Build/Products/Debug/MacManager.app
 ```
 
-Both Debug and Release use the display name **Mac Manager Dev** and the bundle identifier `dev.macmanager.MacManager.Development`. Ordinary builds share the preferences domain. The project defaults to ad hoc signing. To replace an installed copy while preserving its data and permission identity, follow the signing checks in [CONTRIBUTING.md](CONTRIBUTING.md#replacing-a-signed-local-installation).
+Both Debug and Release use the display name **Mac Manager Dev** and the bundle identifier `dev.macmanager.MacManager.Development`. Ordinary builds share the preferences domain. The project defaults to ad hoc signing. To replace an installed copy while preserving its data and permission identity, follow the signing checks in [CONTRIBUTING.md](CONTRIBUTING.md#replacing-a-signed-local-installation). Mac Manager reads its clipboard key without Keychain prompts. A build that the stored key does not trust, such as a new ad hoc build, cannot open clipboard history; run a build with the original signature instead.
 
 </details>
 

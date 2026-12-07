@@ -92,16 +92,21 @@ public actor ClipboardRepository {
         try open()
         var stored = try sql.storedRecords()
         let hasLegacy = stored.contains { $0.format == .v1 }
+        let legacyOnly = hasLegacy && !stored.contains { $0.format == .v2 }
         let current: SymmetricKey?
         do {
             current = try currentKey(stored)
         } catch {
             // Older history stays readable without the current key. Records already in v2
             // need it, and a store with no v1 records has nothing else to show.
-            guard hasLegacy, !stored.contains(where: { $0.format == .v2 }) else { throw error }
+            guard legacyOnly else { throw error }
             current = nil
         }
-        var ring = KeyRing(keys, current: current, legacy: hasLegacy ? try keys.legacyKey() : nil)
+        // A store with only v1 records shows nothing without the legacy key, so it is required.
+        // In a mixed store it is resolved only when a v1 record needs it. Without it, migration
+        // is skipped and v1 records are listed as damaged while v2 records stay readable.
+        var ring = KeyRing(keys, current: current)
+        if legacyOnly { _ = try ring.legacy() }
         try Task.checkCancellation()
         try prune(preferences: preferences, now: now)
         stored = try sql.storedRecords()
@@ -182,6 +187,9 @@ public actor ClipboardRepository {
                         throw ClipboardFailure.storage
                     }
                 }
+                // The renamed v2 files must survive power loss before SQLite points at them and
+                // before retirement can remove the v1 originals.
+                try payloads.synchronizeDirectory()
                 try Task.checkCancellation()
                 guard try sql.markMigrated(id, at: now) else { throw ClipboardFailure.storage }
             } catch {
@@ -254,6 +262,7 @@ public actor ClipboardRepository {
             try Task.checkCancellation()
             try payloads.write(payload, to: payloads.fileURL(id, role: .payload, format: .v2))
             try payloads.write(previewData, to: payloads.fileURL(id, role: .preview, format: .v2))
+            try payloads.synchronizeDirectory()
             try Task.checkCancellation()
             let statement = try sql.statement("INSERT INTO entries(id, kind, captured, bytes, format) VALUES (?, ?, ?, ?, 2)")
             defer { sqlite3_finalize(statement) }
@@ -407,7 +416,11 @@ public actor ClipboardRepository {
     /// ciphertext exist; otherwise a missing or inaccessible key is an error, never a reason to
     /// replace it. A v1 key is never created.
     private func currentKey(_ stored: [ClipboardStoredRecord]) throws -> SymmetricKey {
-        let hasCurrent = try stored.contains { $0.format == .v2 } || payloads.containsCurrentFormatFiles()
+        // v2 files named for a record that is still v1 are leftovers of an interrupted
+        // migration. That record's v1 copy is authoritative and its v2 files are replaced
+        // before it switches, so they never protect a key. Any other v2 file does.
+        let staging = Set(stored.filter { $0.format == .v1 }.map(\.record.id))
+        let hasCurrent = try stored.contains { $0.format == .v2 } || payloads.containsCurrentFormatFiles(excluding: staging)
         return try keys.key(createIfMissing: !hasCurrent)
     }
 
