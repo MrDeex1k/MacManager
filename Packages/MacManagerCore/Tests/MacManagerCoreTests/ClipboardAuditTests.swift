@@ -142,7 +142,7 @@ func clipboardMalformedMetadataFailsWithoutPruningCiphertext(assignment: String)
     let repository = ClipboardRepository(directory: directory, keys: key)
     let change = try await repository.insert(.init(kind: .text, data: Data("synthetic".utf8)), preferences: .init(), now: now)
     let id = try #require(change.inserted?.id)
-    let payload = directory.appendingPathComponent("\(id.uuidString).payload")
+    let payload = directory.appendingPathComponent("\(id.uuidString).payload2")
     let before = try Data(contentsOf: payload)
     var handle: OpaquePointer?
     #expect(sqlite3_open(directory.appendingPathComponent("history.sqlite").path, &handle) == SQLITE_OK)

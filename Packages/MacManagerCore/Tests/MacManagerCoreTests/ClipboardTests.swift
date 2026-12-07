@@ -3,6 +3,7 @@ import CryptoKit
 import Foundation
 import ImageIO
 import Security
+import Synchronization
 import Testing
 @testable import MacManagerCore
 
@@ -70,7 +71,7 @@ private func clipboardDirectory() -> URL {
     #expect(library.entries.first?.record.capturedAt == now)
     try await repo.maintain(preferences: .init(), now: now.addingTimeInterval(7 * 86_400))
     #expect(try await repo.load(preferences: .init(), now: now.addingTimeInterval(7 * 86_400)).entries.isEmpty)
-    #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).allSatisfy { !$0.hasSuffix(".payload") && !$0.hasSuffix(".preview") })
+    #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).allSatisfy { !ClipboardPayloadStore.managedExtensions.contains(($0 as NSString).pathExtension) })
 }
 
 @Test func clipboardMissingKeyPreservesHistoryAndDamageIsIsolated() async throws {
@@ -88,7 +89,7 @@ private func clipboardDirectory() -> URL {
     await #expect(throws: ClipboardFailure.keyUnavailable) { try await missing.load(preferences: .init(), now: now) }
     #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted() == before)
     let first = try #require(library.entries.first)
-    try Data("broken".utf8).write(to: directory.appendingPathComponent("\(first.id.uuidString).preview"))
+    try Data("broken".utf8).write(to: directory.appendingPathComponent("\(first.id.uuidString).preview2"))
     let after = try await repo.load(preferences: .init(), now: now)
     #expect(after.entries.filter(\.damaged).count == 1)
     #expect(after.entries.filter { !$0.damaged }.count == 1)
@@ -105,8 +106,8 @@ private func clipboardDirectory() -> URL {
         try await repo.insert(ClipboardContent(kind: .text, data: Data("item \(index)".utf8)), preferences: .init(), now: now.addingTimeInterval(Double(index)))
     }
     let entries = try await repo.load(preferences: .init(), now: now).entries
-    let first = directory.appendingPathComponent("\(entries[0].id.uuidString).payload")
-    let second = directory.appendingPathComponent("\(entries[1].id.uuidString).payload")
+    let first = directory.appendingPathComponent("\(entries[0].id.uuidString).payload2")
+    let second = directory.appendingPathComponent("\(entries[1].id.uuidString).payload2")
     try Data(contentsOf: first).write(to: second)
     await #expect(throws: ClipboardFailure.damagedEntry) { try await repo.restore(entries[1].id, preferences: .init(), now: now) }
     let orphan = directory.appendingPathComponent("\(UUID().uuidString).payload.pending")
@@ -383,11 +384,16 @@ func clipboardRevocationCancelsPendingCaptureAndPreservesHistory(revokedAccess: 
     service.stop()
 }
 
-@Test(.enabled(if: ProcessInfo.processInfo.environment["MM_SYSTEM_TESTS"] == "1", "Requires MM_SYSTEM_TESTS=1 and system services access")) func clipboardHardwareKeyPersistsWithoutSync() throws {
+/// Uses a dedicated synthetic service name in the file-based Keychain and deletes only that
+/// exact item. The Secure Enclave key exists only inside the deleted envelope.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["MM_SYSTEM_TESTS"] == "1", "Requires MM_SYSTEM_TESTS=1 and system services access")) func clipboardDeviceKeyPersistsWithoutSyncOrFallback() throws {
     let name = "dev.macmanager.tests.clipboard.\(UUID().uuidString)"
     let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-        kSecAttrService as String: name, kSecAttrAccount as String: "clipboard-history-v1",
+        kSecUseDataProtectionKeychain as String: false,
+        kSecAttrService as String: name, kSecAttrAccount as String: "clipboard-history-v2",
         kSecAttrSynchronizable as String: false]
+    let dataProtection: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+        kSecUseDataProtectionKeychain as String: true, kSecAttrService as String: name]
     defer { SecItemDelete(query as CFDictionary) }
     let provider = ClipboardKeychain(service: name)
     #expect(throws: ClipboardFailure.keyUnavailable) { try provider.key(createIfMissing: false) }
@@ -400,6 +406,8 @@ func clipboardRevocationCancelsPendingCaptureAndPreservesHistory(revokedAccess: 
     #expect(SecItemCopyMatching(read as CFDictionary, &item) == errSecSuccess)
     let stored = try #require(item as? Data)
     #expect(stored.range(of: first.withUnsafeBytes { Data($0) }) == nil)
+    #expect(try JSONDecoder().decode(ClipboardKeychain.Envelope.self, from: stored).version == 2)
+    #expect(SecItemCopyMatching(dataProtection as CFDictionary, nil) != errSecSuccess)
 }
 
 @Test func clipboardInsertReturnsRetentionDeltaAndDuplicateDoesNotAddAnEntry() async throws {
@@ -431,7 +439,7 @@ func clipboardRevocationCancelsPendingCaptureAndPreservesHistory(revokedAccess: 
     #expect(await waitUntil { service.entries.count == 1 })
     let first = try #require(service.entries.first)
     // A normal insert must reuse the already loaded first entry, not reread its preview.
-    try Data("damaged on disk".utf8).write(to: directory.appendingPathComponent("\(first.id).preview"))
+    try Data("damaged on disk".utf8).write(to: directory.appendingPathComponent("\(first.id).preview2"))
     mock.copy("second"); service.poll()
     #expect(await waitUntil { service.entries.count == 2 })
     #expect(service.entries.first(where: { $0.id == first.id })?.text == "first")
@@ -567,8 +575,8 @@ func clipboardRevocationCancelsPendingCaptureAndPreservesHistory(revokedAccess: 
     let id = try #require(mutation.inserted?.id)
     let preview = try JSONSerialization.data(withJSONObject: ["version": 1, "text": text, "sourceIsEstimated": false])
     let sealed = try #require(AES.GCM.seal(preview, using: key.value,
-                                         authenticating: Data("\(id.uuidString):preview:1".utf8)).combined)
-    try sealed.write(to: directory.appendingPathComponent("\(id.uuidString).preview"))
+                                         authenticating: ClipboardCipherFormat.v2.authenticatedData(id, role: .preview)).combined)
+    try sealed.write(to: directory.appendingPathComponent("\(id.uuidString).preview2"))
     let entries = try await repo.load(preferences: .init(), now: now).entries
     #expect(entries.first?.text == String(text.prefix(300)))
     #expect(try await repo.search("legacy-tail", entries: entries, preferences: .init(), now: now, limit: 40).count == 1)
@@ -757,7 +765,7 @@ private final class RecoverableClipboardKey: ClipboardKeyProviding, @unchecked S
     mock.copy("synthetic private text"); service.poll()
     #expect(await waitUntil { service.entries.count == 1 })
     let id = try #require(service.entries.first?.id)
-    let ciphertext = directory.appendingPathComponent("\(id.uuidString).payload")
+    let ciphertext = directory.appendingPathComponent("\(id.uuidString).payload2")
     let before = try Data(contentsOf: ciphertext)
     keys.setUnavailable(true)
     await service.setSuspended(true)
@@ -860,7 +868,7 @@ private final class RecoverableClipboardKey: ClipboardKeyProviding, @unchecked S
     #expect(await waitUntil { service.entries.count == 1 })
 
     let id = try #require(service.entries.first?.id)
-    let file = directory.appendingPathComponent(id.uuidString + ".payload")
+    let file = directory.appendingPathComponent(id.uuidString + ".payload2")
     try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: file.path)
     defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: file.path) }
     await service.delete(id)
