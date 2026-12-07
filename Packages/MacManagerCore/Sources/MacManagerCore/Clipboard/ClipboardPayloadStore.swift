@@ -1,18 +1,81 @@
 import CryptoKit
 import Foundation
 
+/// Ciphertext generations. Each has its own file names, key and authenticated context, so a
+/// v1 file can never be opened as v2 (or the reverse) and an interrupted migration never
+/// overwrites the original ciphertext.
+enum ClipboardCipherFormat: Int, CaseIterable, Sendable {
+    /// Secure Enclave P256-derived key (read-only), files `<id>.payload` and `<id>.preview`.
+    case v1 = 1
+    /// Random data key wrapped by a Secure Enclave ML-KEM-768 envelope, files `<id>.payload2`
+    /// and `<id>.preview2`.
+    case v2 = 2
+
+    func fileExtension(_ role: ClipboardPayloadRole) -> String {
+        switch self {
+        case .v1: role.rawValue
+        case .v2: role.rawValue + "2"
+        }
+    }
+
+    /// Binds the ciphertext to its record ID, role and format version.
+    func authenticatedData(_ id: UUID, role: ClipboardPayloadRole) -> Data {
+        switch self {
+        case .v1: Data("\(id.uuidString):\(role.rawValue):1".utf8)
+        case .v2: Data("MacManager.clipboard|v2|\(id.uuidString)|\(role.rawValue)".utf8)
+        }
+    }
+}
+
+enum ClipboardPayloadRole: String, CaseIterable, Sendable { case payload, preview }
+
 /// File encoding and authenticated payloads, called only by the repository actor.
 struct ClipboardPayloadStore {
+    static let managedExtensions: Set<String> = Set(ClipboardCipherFormat.allCases.flatMap { format in
+        ClipboardPayloadRole.allCases.map { format.fileExtension($0) }
+    }).union(["pending"])
+
     let directory: URL
     private let files = FileManager.default
-    func fileURL(_ id: UUID, role: String) -> URL { directory.appendingPathComponent("\(id.uuidString).\(role)") }
+    func fileURL(_ id: UUID, role: ClipboardPayloadRole, format: ClipboardCipherFormat) -> URL {
+        directory.appendingPathComponent("\(id.uuidString).\(format.fileExtension(role))")
+    }
+
+    /// Every ciphertext name a live record may own, in both formats. A migrated record keeps
+    /// its v1 files until its v2 copy verifies, so neither set may be treated as an orphan.
+    func protectedNames(_ records: [ClipboardRecord]) -> Set<String> {
+        Set(records.flatMap { record in
+            ClipboardCipherFormat.allCases.flatMap { format in
+                ClipboardPayloadRole.allCases.map { fileURL(record.id, role: $0, format: format).lastPathComponent }
+            }
+        })
+    }
+
     func removeOrphans(records: [ClipboardRecord]) throws {
-        let validNames = Set(records.flatMap { [fileURL($0.id, role: "payload").lastPathComponent, fileURL($0.id, role: "preview").lastPathComponent] })
+        let validNames = protectedNames(records)
         for url in try files.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
-            if ["payload", "preview", "pending"].contains(url.pathExtension), !validNames.contains(url.lastPathComponent) {
+            if Self.managedExtensions.contains(url.pathExtension), !validNames.contains(url.lastPathComponent) {
                 try files.removeItem(at: url)
             }
         }
+    }
+
+    /// True if any v2 ciphertext, finished or pending, exists. Its key must then never be replaced.
+    func containsCurrentFormatFiles() throws -> Bool {
+        let current = Set(ClipboardPayloadRole.allCases.map { ClipboardCipherFormat.v2.fileExtension($0) })
+        return try files.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).contains { url in
+            current.contains(url.pathExtension)
+                || (url.pathExtension == "pending" && current.contains(url.deletingPathExtension().pathExtension))
+        }
+    }
+
+    func exists(_ id: UUID, role: ClipboardPayloadRole, format: ClipboardCipherFormat) -> Bool {
+        files.fileExists(atPath: fileURL(id, role: role, format: format).path)
+    }
+
+    /// Removes one file, treating absence as success.
+    func removeIfPresent(_ url: URL) throws {
+        do { try files.removeItem(at: url) } catch let error as CocoaError where error.code == .fileNoSuchFile {}
     }
 
     func write(_ data: Data, to url: URL) throws {
@@ -33,22 +96,23 @@ struct ClipboardPayloadStore {
         }
     }
 
-    func encrypt(_ data: Data, id: UUID, role: String, key: SymmetricKey) throws -> Data {
-        guard let result = try AES.GCM.seal(data, using: key, authenticating: Data("\(id.uuidString):\(role):1".utf8)).combined else {
+    func encrypt(_ data: Data, id: UUID, role: ClipboardPayloadRole, format: ClipboardCipherFormat,
+                 key: SymmetricKey) throws -> Data {
+        guard let result = try AES.GCM.seal(data, using: key, authenticating: format.authenticatedData(id, role: role)).combined else {
             throw ClipboardFailure.storage
         }
         return result
     }
 
-    func decrypt(_ id: UUID, role: String, key: SymmetricKey, maximumBytes: Int) throws -> Data {
+    func decrypt(_ id: UUID, role: ClipboardPayloadRole, format: ClipboardCipherFormat, key: SymmetricKey,
+                 maximumBytes: Int) throws -> Data {
         do {
-            let url = fileURL(id, role: role)
+            let url = fileURL(id, role: role, format: format)
             let attributes = try files.attributesOfItem(atPath: url.path)
             guard let size = attributes[.size] as? NSNumber, size.intValue <= maximumBytes,
                   attributes[.type] as? FileAttributeType == .typeRegular else { throw ClipboardFailure.damagedEntry }
             let sealed = try AES.GCM.SealedBox(combined: Data(contentsOf: url))
-            return try AES.GCM.open(sealed, using: key, authenticating: Data("\(id.uuidString):\(role):1".utf8))
+            return try AES.GCM.open(sealed, using: key, authenticating: format.authenticatedData(id, role: role))
         } catch { throw ClipboardFailure.damagedEntry }
     }
-
 }

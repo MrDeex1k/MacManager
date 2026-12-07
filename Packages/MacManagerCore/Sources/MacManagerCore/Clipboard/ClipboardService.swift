@@ -241,6 +241,9 @@ public final class ClipboardService {
             entries = library.entries; databaseBytes = library.databaseBytes
             expireEntries()
             if failure == .keyUnavailable || (failure == .storage && !captureWriteFailed) { failure = nil }
+            // Older history is readable, but new copies need the current key. Capture stays
+            // stopped and the slow storage retry reloads until the key becomes available.
+            if !library.currentKeyAvailable { failure = .keyUnavailable }
         } catch {
             guard running, !suspended, token == generation, request == refreshID,
                   !Task.isCancelled, !(error is CancellationError) else { return }

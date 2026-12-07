@@ -71,10 +71,14 @@ Keep useful text and images within reach, with search, previews and restore in t
 
 - **Save a calculation.** Press **Enter** on a calculator result to copy it. With capture active, the result also appears in the shared history. Restoring a saved entry keeps a single copy in history.
 - **Choose what stays.** Pause capture, exclude applications and set limits for age, item count and storage.
-- **Keep it on your Mac.** Text, images and previews are encrypted locally with AES-GCM; the key is protected by Secure Enclave.
+- **Keep it on your Mac.** Text, images and previews are encrypted locally with AES-256-GCM. The key is wrapped by a Secure Enclave key (ML-KEM-768), opens only on this Mac while it is unlocked, and never syncs to other devices.
 - **Pick up where you left off.** Restore an entry, then paste with **Command-V** in your destination app.
 
 If a restore fails in the main window, the entry details stay open so you can retry. The island labels damaged entries and disables their restore action.
+
+History saved by an earlier version is re-encrypted with the new key the next time you open it while unlocked. Each original copy is removed only after its new copy has been read back and verified; an original whose new copy does not verify is kept. If the new key is unavailable, older history stays readable but new copies are not saved.
+
+After this upgrade, earlier versions cannot open clipboard history. They report a storage error instead of reading or changing it, so going back to an earlier version means clipboard history is unavailable until you update again.
 
 Pausing capture does not pause retention: expired entries are also removed from visible history and cannot be restored. Invalid database metadata stops history access with a storage error instead of being treated as an expired entry; existing encrypted files are preserved.
 
@@ -162,7 +166,7 @@ Both Debug and Release use the display name **Mac Manager Dev** and the bundle i
 | :--- | :--- |
 | Interface | SwiftUI, AppKit, Observation, Swift Charts, Liquid Glass |
 | Hardware and input | C adapters, Mach, IOKit, AppleSMC, Quartz event taps |
-| Local data | SQLite, CryptoKit AES-GCM, Secure Enclave, Keychain |
+| Local data | SQLite, CryptoKit AES-GCM, Secure Enclave ML-KEM-768, Keychain |
 | Search and integration | Spotlight, LaunchServices, Apple Events, Accessibility, SMAppService |
 | Verification | Swift Testing, XCTest UI, isolated fixtures and opt-in system integrations |
 
