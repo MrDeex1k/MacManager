@@ -25,6 +25,7 @@ public final class NetworkService {
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var lastAttempt: TimeInterval?
     @ObservationIgnored private var nextAttempt: TimeInterval = 0
+    @ObservationIgnored private var consecutiveFailures = 0
     @ObservationIgnored private var receivedEnvironment = false
     @ObservationIgnored private var suspended = false
 
@@ -96,6 +97,7 @@ public final class NetworkService {
             try Task.checkCancellation()
             guard IPv4.isPublic(address) else { throw PublicIPClient.Failure.invalidResponse }
             publicAddress = address; observedAt = Date(); state = .available
+            consecutiveFailures = 0
         } catch {
             guard generation == token else { return }
             if Task.isCancelled || task.isCancelled {
@@ -113,7 +115,16 @@ public final class NetworkService {
             diagnostics?.record(.network, kind: kind)
             MacManagerLog.network.error("Public address lookup failed: \(kind, privacy: .public)")
             state = .failed
+            scheduleFailureRetry(after: now)
         }
+    }
+
+    /// Retries after 60, 120, 240... seconds, never waiting longer than the regular interval.
+    private func scheduleFailureRetry(after now: TimeInterval) {
+        let delay = 60 * pow(2, Double(min(consecutiveFailures, 10)))
+        consecutiveFailures += 1
+        periodicDeadline = false
+        nextAttempt = now + min(delay, refreshIntervalSeconds)
     }
 
     private var restingState: PublicIPState {
@@ -123,7 +134,7 @@ public final class NetworkService {
     }
 
     private func invalidate() {
-        periodicDeadline = false
+        periodicDeadline = false; consecutiveFailures = 0
         generation += 1; request?.cancel(); request = nil
         publicAddress = nil; observedAt = nil
     }

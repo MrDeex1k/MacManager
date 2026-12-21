@@ -172,3 +172,47 @@ private actor DeferredLookup {
     service.update(.init(online: true, addresses: [wifi, ethernet], primary: ethernet), now: 1)
     #expect(service.publicAddress == nil && service.state == .waiting)
 }
+
+private actor RecoveringLookup {
+    var failures: Int
+    init(failures: Int) { self.failures = failures }
+    func lookup() throws -> String {
+        guard failures > 0 else { return "8.8.8.8" }
+        failures -= 1
+        throw URLError(.timedOut)
+    }
+}
+
+@MainActor @Test func failedPublicIPLookupBacksOffAndReturnsToTheRegularInterval() async {
+    let source = RecoveringLookup(failures: 2)
+    let service = NetworkService { try await source.lookup() }
+    service.update(NetworkEnvironment(online: true), now: 0)
+    await service.refresh(now: 0)
+    #expect(service.nextRefreshDeadline == 60)
+    await service.refresh(now: 60)
+    #expect(service.nextRefreshDeadline == 180)
+    await service.refresh(now: 180)
+    #expect(service.publicAddress == "8.8.8.8")
+    #expect(service.nextRefreshDeadline == 1080)
+}
+
+@MainActor @Test func persistentPublicIPFailuresNeverRetryLessOftenThanTheRegularInterval() async {
+    let service = NetworkService { throw URLError(.timedOut) }
+    service.update(NetworkEnvironment(online: true), now: 0)
+    var now: TimeInterval = 0
+    for _ in 0..<70 {
+        await service.refresh(now: now)
+        now = service.nextRefreshDeadline ?? .infinity
+    }
+    let last = now
+    await service.refresh(now: last)
+    #expect(service.nextRefreshDeadline == last + 900)
+}
+
+@MainActor @Test func changingTheRefreshIntervalKeepsAPendingFailureRetry() async {
+    let service = NetworkService { throw URLError(.timedOut) }
+    service.update(NetworkEnvironment(online: true), now: 0)
+    await service.refresh(now: 0)
+    service.setRefreshInterval(3600)
+    #expect(service.nextRefreshDeadline == 60)
+}
