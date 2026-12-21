@@ -916,3 +916,24 @@ private final class RecoverableClipboardKey: ClipboardKeyProviding, @unchecked S
     #expect(!entry.hasCompleteText)
     #expect(try await repository.search("雪", entries: entries, preferences: .init(), now: now, limit: 1) == entries)
 }
+
+@MainActor @Test(arguments: [false, true])
+func clipboardDeletingAnEntryKeepsACopyMadeJustBefore(captureStarted: Bool) async throws {
+    let directory = clipboardDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let repository = ClipboardRepository(directory: directory, keys: ClipboardTestKey())
+    let mock = ClipboardMock()
+    let service = ClipboardService(preferences: .init(), pasteboard: mock, repository: repository, storageExists: false)
+    defer { service.stop() }
+    await service.start()
+    mock.copy("old")
+    service.poll()
+    #expect(await waitUntil { service.entries.count == 1 })
+    let id = try #require(service.entries.first?.id)
+
+    mock.copy("fresh")
+    if captureStarted { service.poll() }
+    await service.delete(id)
+    service.poll()
+    #expect(await waitUntil { service.entries.map(\.text) == ["fresh"] })
+}

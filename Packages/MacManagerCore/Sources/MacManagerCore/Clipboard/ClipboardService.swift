@@ -334,9 +334,11 @@ public final class ClipboardService {
         return false
     }
 
+    /// Deletes one entry without losing a different copy that is waiting for capture or storage.
     public func delete(_ id: UUID) async {
+        while running, !suspended, let captureTask { await captureTask.value }
         guard running, !suspended else { return }
-        invalidateCapture()
+        invalidateCapture(discardingUnreadCopy: false)
         let token = generation
         do {
             try await repository.delete([id])
@@ -377,7 +379,7 @@ public final class ClipboardService {
 
     /// Cancels private work and advances both the session generation and UI search revision,
     /// even when the list of entries has not changed.
-    private func invalidateCapture() {
+    private func invalidateCapture(discardingUnreadCopy: Bool = true) {
         generation += 1
         // Surface tasks use revision as their request identity. A cancelled history search
         // must get a new identity even when permission changes leave the entries unchanged.
@@ -385,7 +387,7 @@ public final class ClipboardService {
         refreshTask?.operation.cancel(); refreshTask = nil
         searches.values.forEach { $0.cancel() }; searches.removeAll()
         captureTask?.cancel(); captureTask = nil
-        lastChangeCount = pasteboard.changeCount
+        if discardingUnreadCopy { lastChangeCount = pasteboard.changeCount }
         restoredID = nil
     }
 }
