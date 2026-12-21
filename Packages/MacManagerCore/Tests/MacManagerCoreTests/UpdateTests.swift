@@ -498,3 +498,23 @@ private actor PendingUpdateFetch {
     #expect(service.nextAutomaticDate(now: now) == now)
     #expect(service.manualCheckIsAvailable(at: now))
 }
+
+@MainActor
+@Test func failedAutomaticCheckRetriesNextDayInsteadOfNextWeek() async throws {
+    let suite = "MacManagerUpdates.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let failed = Date(timeIntervalSince1970: 1_000)
+    let service = UpdateService(
+        preferences: PreferencesStore(defaults: defaults),
+        installedVersion: "0.1.0",
+        diagnostics: DiagnosticsStore(),
+        clock: { failed },
+        fetch: { _ in throw UpdateCheckFailure(.timeout) }
+    )
+    service.setOnline(true)
+    #expect(await service.check(trigger: .automatic, now: failed))
+    let day: TimeInterval = 24 * 60 * 60
+    #expect(!service.automaticCheckIsDue(at: failed.addingTimeInterval(day - 1)))
+    #expect(service.automaticCheckIsDue(at: failed.addingTimeInterval(day)))
+}
