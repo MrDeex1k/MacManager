@@ -135,7 +135,9 @@ public actor HardwareSensorSampler {
             var info = metadata[code] ?? MMSMCKeyInfo()
             var value = Double.nan
             let result = reader.read(connection, key: code, info: &info, value: &value)
-            metadata[code] = info.length == 0 ? nil : info
+            // Metadata is rediscovered after any failure. Only a key without usable metadata is
+            // deferred; a failed read of a known key is retried with the next sample.
+            metadata[code] = result == 0 ? info : nil
             guard result == 0 else {
                 if info.length == 0 { retryAfter[code] = 29 }
                 return nil

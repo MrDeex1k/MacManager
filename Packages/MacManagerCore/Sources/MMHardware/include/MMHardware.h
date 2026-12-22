@@ -26,6 +26,7 @@ void mm_smc_close(uint32_t connection);
 int32_t mm_smc_key_at(uint32_t connection, uint32_t index, uint32_t *key);
 int32_t mm_smc_read_number(uint32_t connection, uint32_t key, double *value);
 // Caller-owned metadata cache, confined to one sampler. Zero length means uncached.
+// After an error, a nonzero length means that only the value read failed and may be retried at once.
 typedef struct { uint32_t length, type; uint8_t attributes; } MMSMCKeyInfo;
 int32_t mm_smc_read_number_cached(uint32_t connection, uint32_t key, MMSMCKeyInfo *info, double *value);
 int32_t mm_smc_decode_number(uint32_t type, const uint8_t *bytes, uint32_t length, double *value);

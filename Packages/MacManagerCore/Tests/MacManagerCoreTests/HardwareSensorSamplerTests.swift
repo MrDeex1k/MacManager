@@ -10,6 +10,7 @@ private final class SMCStub: SMCReading {
         var fails = false
         var failsOpen = false
         var missing: Set<UInt32> = []
+        var transient: Set<UInt32> = []
     }
     let state = Mutex(State())
     func open(_ connection: inout UInt32) -> Int32 {
@@ -30,6 +31,7 @@ private final class SMCStub: SMCReading {
             $0.keys.append(key)
             if $0.fails || $0.missing.contains(key) { info.length = 0; return -1 }
             if info.length == 0 { $0.metadataReads += 1; info.length = 4 }
+            if $0.transient.contains(key) { return -1 }
             value = key == 0x464e756d ? 0 : 50 // FNum: a real passive result, not a failed read.
             return 0
         }
@@ -134,6 +136,24 @@ private final class SMCStub: SMCReading {
     #expect(await sampler.sample(catalog: catalog, request: request).cpuTemperature == 50)
     await sampler.reset()
     reader.state.withLock { #expect($0.opens == 2 && $0.closes == 2) }
+}
+
+@Test func transientReadFailuresAreRetriedOnTheNextSampleWithFreshMetadata() async {
+    let reader = SMCStub(), sampler = HardwareSensorSampler(reader: reader)
+    let catalog = SensorCatalog(processor: "Apple M4 Pro")
+    let request = MetricSamplingRequest(kinds: [.power], cpuTemperature: true, gpuTemperature: true, fans: true)
+    let failing: Set<UInt32> = [0x54434d62, 0x464e756d, 0x50535452] // TCMb, FNum, PSTR.
+    reader.state.withLock { $0.transient = failing }
+    let failed = await sampler.sample(catalog: catalog, request: request)
+    #expect(failed.cpuTemperature == nil && failed.fans == .unavailable && failed.powerWatts == nil)
+    let metadataReads = reader.state.withLock { state in
+        state.transient.removeAll()
+        return state.metadataReads
+    }
+    let recovered = await sampler.sample(catalog: catalog, request: request)
+    #expect(recovered.cpuTemperature == 50 && recovered.fans == .passive && recovered.powerWatts == 50)
+    #expect(reader.state.withLock { $0.metadataReads } == metadataReads + failing.count)
+    await sampler.reset()
 }
 
 @Test func partialProfileKeepsReadableValuesWhileMissingKeysAreDeferred() async {
