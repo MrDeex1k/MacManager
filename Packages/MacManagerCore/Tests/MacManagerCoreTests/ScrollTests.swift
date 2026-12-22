@@ -192,6 +192,34 @@ private final class FakeScrollDriver: ScrollDriving {
     }
 }
 
+@Test func executableIdentityDistinguishesMovesFromReplacementAndRemoval() {
+    let original = ExecutableIdentity(device: 1, inode: 2)
+    let replacement = ExecutableIdentity(device: 1, inode: 3)
+    #expect(ExecutableIdentityState.evaluate(original: original, atLaunchPath: original, runningFileExists: true) == .unchanged)
+    #expect(ExecutableIdentityState.evaluate(original: original, atLaunchPath: nil, runningFileExists: true) == .moved)
+    #expect(ExecutableIdentityState.evaluate(original: original, atLaunchPath: replacement, runningFileExists: true) == .invalidated)
+    #expect(ExecutableIdentityState.evaluate(original: original, atLaunchPath: nil, runningFileExists: false) == .invalidated)
+    #expect(ExecutableIdentityState.evaluate(original: original, atLaunchPath: original, runningFileExists: false) == .invalidated)
+}
+
+@MainActor @Test func executableInvalidationPermanentlyBlocksScrollRecovery() {
+    let driver = FakeScrollDriver()
+    driver.permission = .granted
+    let service = ScrollService(enabled: true, driver: driver)
+    service.refresh()
+    service.invalidateExecutable()
+    service.invalidateExecutable()
+    driver.onStateChange?()
+    service.retry()
+    service.setSuspended(true)
+    service.setSuspended(false)
+    service.setEnabled(false)
+    service.setEnabled(true)
+    service.refresh()
+    #expect(service.enabled && service.status == .executableReplaced)
+    #expect(driver.starts == 1 && driver.state == .stopped && driver.requests == 0)
+}
+
 @MainActor @Test func mouseReversalDefaultsOffAndPersists() throws {
     let suite = "MacManagerScrollTests.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))

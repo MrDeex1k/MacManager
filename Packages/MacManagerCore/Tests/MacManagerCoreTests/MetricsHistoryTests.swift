@@ -194,3 +194,28 @@ private func sensorSample(_ time: Double, cpu: Double? = 50, gpu: Double? = 40,
     #expect(history.points(for: .fan(0)).isEmpty)
     #expect(history.fanCount == 0)
 }
+
+@Test func cpuTemperatureHistorySeparatesContributorsAndProcessorProfiles() {
+    func snapshot(_ time: Double, processor: String = "Apple M1",
+                  second: Double? = 80, duplicate: Bool = false) -> MetricsSnapshot {
+        var readings: [HardwareSensorReading] = [
+            .init(sensor: .init(key: "Tp09", kind: .temperature), rawValue: 40),
+            .init(sensor: .init(key: "Tp0T", kind: .temperature), rawValue: second)
+        ]
+        if duplicate {
+            readings.append(.init(sensor: .init(key: "Tp09", kind: .temperature), rawValue: 40))
+        }
+        return MetricsSnapshot(uptime: time, readings: [:], sensors:
+            HardwareSensorSnapshot(uptime: time, fans: .passive, readings: readings,
+                                   catalog: SensorCatalog(processor: processor)))
+    }
+    var history = MetricsHistory()
+    history.append(snapshot(1), interval: .one, now: 1)
+    history.append(snapshot(2, second: nil), interval: .one, now: 2)
+    history.append(snapshot(3), interval: .one, now: 3)
+    history.append(snapshot(4, processor: "Apple M1 Pro"), interval: .one, now: 4)
+    history.append(snapshot(5, processor: "Apple M1 Pro", duplicate: true), interval: .one, now: 5)
+    let points = history.points(for: .cpuTemperature)
+    #expect(points.map(\.value) == [60, 40, 60, 60, 60])
+    #expect(points.map(\.segment) == [1, 2, 3, 4, 4])
+}

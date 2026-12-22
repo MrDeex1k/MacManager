@@ -35,10 +35,10 @@ enum CalcMath {
 
     static let multipleArguments: Set<String> = [
         "hypot", "round", "log", "gcd", "lcm", "atan2", "pow", "root", "fmod",
-        "min", "max", "sum", "avg", "mean", "average"
+        "min", "max", "sum", "avg", "mean", "average", "median", "count", "stddev", "samplestddev"
     ]
     static let measurements: Set<String> = [
-        "hypot", "round", "min", "max", "sum", "avg", "mean", "average"
+        "hypot", "round", "min", "max", "sum", "avg", "mean", "average", "median", "count", "stddev", "samplestddev"
     ]
 
     static func isFunction(_ name: String) -> Bool {
@@ -54,6 +54,21 @@ enum CalcMath {
         case "max": result = values.max() ?? first
         case "sum": result = values.reduce(0, +)
         case "avg", "mean", "average": result = values.reduce(0) { $0 + $1 / Double(values.count) }
+        case "count": result = Double(values.count)
+        case "median":
+            let sorted = values.sorted()
+            let middle = sorted.count / 2
+            result = sorted.count.isMultiple(of: 2) ? sorted[middle - 1] / 2 + sorted[middle] / 2 : sorted[middle]
+        case "stddev", "samplestddev":
+            guard name != "samplestddev" || values.count > 1 else { return nil }
+            var mean = 0.0, m2 = 0.0
+            for (index, value) in values.enumerated() {
+                let delta = value - mean
+                mean += delta / Double(index + 1)
+                m2 += delta * (value - mean)
+                guard mean.isFinite, m2.isFinite else { return nil }
+            }
+            result = sqrt(max(0, m2) / Double(values.count - (name == "samplestddev" ? 1 : 0)))
         case "hypot": result = values.reduce(0) { hypot($0, $1) }
         case "gcd", "lcm":
             var accumulator: Int64 = name == "gcd" ? 0 : 1

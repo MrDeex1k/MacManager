@@ -41,7 +41,7 @@ See what your Mac is doing without opening a collection of separate utilities.
 
 - **Follow the load.** Live CPU, GPU and RAM readings, plus an estimated power reading when supported.
 - **See the trend.** CPU, GPU, RAM, power and fan speeds are sampled while Mac Manager is running and the Mac is awake, including in Low Power Mode. Choose a 1, 2 or 5 second interval in Settings (default 2 seconds). Five-minute charts include background readings and show gaps when readings are missing. Temperatures are sampled when the Sensors page is visible or when selected for the menu bar.
-- **Check the hardware.** CPU/GPU temperatures in °C or °F and individual fan speeds. Temperature mapping is currently validated on M4 Pro. CPU and GPU averages include readings above 0 °C and up to and including 120 °C.
+- **Check the hardware.** CPU/GPU temperatures in °C or °F and individual fan speeds. Temperature profiles use documented Stats mappings for M1 through M6 variants; only M4 Pro was checked against a local hardware inventory. Availability varies by Mac. CPU and GPU averages include readings above 0 °C and up to and including 120 °C.
 - **Keep essentials in sight.** Choose the readings shown in the menu bar and open the compact panel for a quick check.
 - **Find your connection.** View and copy your local and public IPv4 addresses, with optional visibility in the menu bar panel.
 
@@ -59,7 +59,11 @@ Press **Option-Q** and start typing. Open an app, find a file, open a supported 
 | A quick answer | Calculate `20% of 500`, convert `10 km to mi` or evaluate `tomorrow + 2 days`. |
 | Something you copied | Press **Tab** to search the shared clipboard history. |
 
-With the search field focused, arrow keys select a result and **Enter** opens or copies it. **Shift-Tab** moves focus to the mode controls. **Escape** clears the query before closing. Application results open the selected installation even when a different copy with the same bundle identifier is already running. The shortcut is configurable, and the launcher remains available with the main window closed. Calculator keywords use English syntax and calculations run locally. Units can follow division directly (`100 / s`), and conversions work before further arithmetic (`10 m in cm / 2`) and inside functions (`round(10 m in cm)`).
+With the search field focused, arrow keys select a result and **Enter** opens or copies it. **Shift-Tab** moves focus to the mode controls. **Escape** clears the query before closing. Application results open the selected installation even when a different copy with the same bundle identifier is already running. The shortcut is configurable, and the launcher remains available with the main window closed. Calculator keywords use English syntax and calculations run locally. Units can follow division directly (`100 / s`), and conversions work before further arithmetic (`10 m in cm / 2`) and inside functions (`round(10 m in cm)`). Unit fractions (`5/16 inch in mm`), split amounts (`120 split 4`), rounding (`1/3 to 2 dp`), fuel economy (`30 mpg to l/100km`) and pace (`10 km/h to min/km`) are supported. Date queries include `in 3 days`, `end of month`, `week number`, `days between 2024-02-28 and 2024-03-01`, and dated zone conversions such as `2026-07-01 at 12pm et in utc`. Ambiguous repeated wall times use the first occurrence; nonexistent wall times are rejected.
+
+Statistics include `median(1,3,2)`, `count(1,2)` and `stddev(2,4,4,4,5,5,7,9)`. Standard deviation uses the population formula; `samplestddev` uses the sample formula. Deviation supports linear units; absolute temperature inputs are excluded until temperature-difference units are available. Spoken expressions such as `what is 2 plus 3 times 4` and `convert 2 m into cm` follow the same arithmetic rules. Mixed outputs include `1.5 ft to feet+inches` and calendar spans such as `between 2020-01-01 and 2022-04-01 to years and months`; calendar spans report whole years and months and omit remaining days.
+
+Local financial calculations accept `compound 1000 at 5% for 2 years`, `present value of 1102.5 at 5% for 2 years`, `monthly loan payment 1200 at 0% for 1 year`, `loan interest 1200 at 5% for 1 year`, and `return of 100 to 125`. Rates and compounding are annual by default; `per month` names a monthly rate and `compounded monthly` selects monthly compounding. Loan payments use monthly periods and reject explicitly different compounding periods. These calculations do not fetch rates or save history.
 
 In Polish mode, use a decimal comma and semicolons between function arguments, for example `round(1,25;1)` or `max(1;2)`. Copied numeric results keep a decimal point. Signed percentages retain relative addition/subtraction: `200 + -10%` gives `180`. Calendar calculations accept years 1 through 9999 and reject Gregorian dates before the common era. Closing the launcher, locking the session or putting the Mac to sleep cancels queued actions; item shortcuts remain inactive until the session resumes. An application launch already handed to macOS cannot be undone.
 
@@ -122,7 +126,7 @@ Public IPv4 discovery contacts **ipify**, and release checks contact **GitHub**.
 
 **Requirements:** an Apple Silicon Mac, **macOS 26+** for the app, and **Xcode 27+** selected through `xcode-select` to build it. Xcode 27.2 is recommended and used for the current validation; that Xcode version requires macOS 26.6 or later on the build machine.
 
-The current development build on this branch is **0.8.11 (15)**. The source is available under AGPL-3.0-only. A public signed, notarized DMG has not been released yet.
+The current development build on this branch is **0.8.12 (16)**. The source is available under AGPL-3.0-only. A public signed, notarized DMG has not been released yet.
 
 ```sh
 git clone https://github.com/MrDeex1k/MacManager.git

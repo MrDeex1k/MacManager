@@ -82,16 +82,20 @@ public struct MetricsHistory: Sendable {
         points { snapshot in
             let sensors = snapshot.sensors
             guard !sensors.isStale else { return nil }
+            func signature(_ group: SensorProfile.Group) -> String {
+                let identity = sensors.catalog.identity
+                let contributors = Array(Set(group.keys)).sorted().filter { key in
+                    sensors.readings.contains { $0.sensor.kind == .temperature && $0.sensor.key == key && $0.value != nil }
+                }
+                return "M\(identity?.generation.rawValue ?? 0)|\(identity?.variant.rawValue ?? "unknown")|v\(sensors.catalog.profile?.version ?? 0)|\(group.aggregation.rawValue)|\(Array(Set(group.keys)).sorted().joined(separator: ","))|\(contributors.joined(separator: ","))"
+            }
             switch sensor {
             case .cpuTemperature:
-                guard let value = sensors.cpuTemperature else { return nil }
-                return (value, sensors.catalog.cpuKeys.joined(separator: ","))
+                guard let value = sensors.cpuTemperature, let group = sensors.catalog.profile?.cpu else { return nil }
+                return (value, signature(group))
             case .gpuTemperature:
-                guard let value = sensors.gpuTemperature else { return nil }
-                let contributingKeys = sensors.catalog.gpuKeys.filter { key in
-                    sensors.readings.contains { $0.sensor.key == key && $0.value != nil }
-                }
-                return (value, contributingKeys.joined(separator: ","))
+                guard let value = sensors.gpuTemperature, let group = sensors.catalog.profile?.gpu else { return nil }
+                return (value, signature(group))
             case .fan(let index):
                 guard (0..<16).contains(index), case .fans(let count) = sensors.fans,
                       index < count else { return nil }

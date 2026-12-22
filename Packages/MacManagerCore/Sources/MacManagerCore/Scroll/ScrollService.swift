@@ -2,7 +2,7 @@ import Observation
 
 public enum ScrollPermission: Sendable { case accessibility, inputMonitoring, granted }
 public enum ScrollDriverState: Sendable { case stopped, starting, active, interrupted, failed }
-public enum ScrollStatus: String, Sendable { case off, permissionRequired, inputMonitoringRequired, starting, active, suspended, interrupted, failed }
+public enum ScrollStatus: String, Sendable { case off, permissionRequired, inputMonitoringRequired, starting, active, suspended, interrupted, failed, executableReplaced }
 
 @MainActor
 public protocol ScrollDriving: AnyObject {
@@ -34,6 +34,7 @@ public final class ScrollService {
     @ObservationIgnored private var axes: ScrollAxes
     @ObservationIgnored private var suspended = false
     @ObservationIgnored private var terminated = false
+    @ObservationIgnored private var executableInvalidated = false
 
     /// Configures the initial axis selection and listens for driver state changes.
     public init(enabled: Bool, driver: any ScrollDriving, axes: ScrollAxes = ScrollAxes()) {
@@ -59,7 +60,7 @@ public final class ScrollService {
     public func setEnabled(_ enabled: Bool) {
         guard !terminated, self.enabled != enabled else { return }
         self.enabled = enabled
-        if wantsReversal && !suspended && driver.permission != .granted { driver.requestPermission() }
+        if !executableInvalidated && wantsReversal && !suspended && driver.permission != .granted { driver.requestPermission() }
         refresh()
     }
 
@@ -69,6 +70,7 @@ public final class ScrollService {
     /// Starts a stopped driver only when reversal is requested and both permissions are granted.
     public func refresh() {
         guard !terminated else { return }
+        guard !executableInvalidated else { driver.stop(); status = .executableReplaced; return }
         accessibilityGranted = driver.accessibilityGranted
         inputMonitoringGranted = driver.inputMonitoringGranted
         guard wantsReversal else { driver.stop(); status = .off; return }
@@ -84,7 +86,7 @@ public final class ScrollService {
 
     /// Publishes driver status only while this service still wants reversal.
     private func refreshDriverState() {
-        guard !terminated, wantsReversal, !suspended, accessibilityGranted, inputMonitoringGranted else { return }
+        guard !terminated, !executableInvalidated, wantsReversal, !suspended, accessibilityGranted, inputMonitoringGranted else { return }
         switch driver.state {
         case .stopped, .starting: status = .starting
         case .active: status = .active
@@ -95,7 +97,7 @@ public final class ScrollService {
 
     /// Opens the permission flow only for an active reversal request in an available session.
     public func showPermissionSettings() {
-        guard !terminated, wantsReversal, !suspended else { return }
+        guard !terminated, !executableInvalidated, wantsReversal, !suspended else { return }
         driver.requestPermission()
         driver.openPermissionSettings()
         refresh()
@@ -103,9 +105,17 @@ public final class ScrollService {
 
     /// Stops the current driver before reevaluating permissions and starting it if eligible.
     public func retry() {
-        guard !terminated, wantsReversal, !suspended else { return }
+        guard !terminated, !executableInvalidated, wantsReversal, !suspended else { return }
         driver.stop()
         refresh()
+    }
+
+    /// Permanently closes this process's activation gate without changing the preference.
+    public func invalidateExecutable() {
+        guard !terminated, !executableInvalidated else { return }
+        executableInvalidated = true
+        driver.stop()
+        status = .executableReplaced
     }
 
     /// Reconciles the driver after a session change while retaining the user's axis preferences.

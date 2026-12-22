@@ -44,7 +44,8 @@ enum CalcUnitExpression {
         return UnitDef(
             left.symbol + (dividing ? "/" : "·") + rightSymbol,
             "Compound Units", .compound, factor, dimension: dimension,
-            currency: dimension.currency == 0 ? nil : left.currency ?? right.currency)
+            currency: dimension.currency == 0 ? nil : left.currency ?? right.currency,
+            isFuelRatio: dividing && Set([left.category, right.category]) == [.volume, .length])
     }
 
     static func power(_ unit: UnitDef, _ exponent: Double) -> UnitDef? {

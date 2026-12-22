@@ -16,10 +16,16 @@ public struct HardwareSensorDescriptor: Equatable, Sendable, Identifiable {
     }
 }
 
+public enum SensorReadingAvailability: Equatable, Sendable {
+    case available
+    case unavailable
+}
+
 public struct HardwareSensorReading: Sendable {
     public let sensor: HardwareSensorDescriptor
     // Temperatures remain Celsius internally; zero RPM means a stopped fan.
     public let value: Double?
+    public var availability: SensorReadingAvailability { value == nil ? .unavailable : .available }
 
     public init(sensor: HardwareSensorDescriptor, rawValue: Double?) {
         self.sensor = sensor

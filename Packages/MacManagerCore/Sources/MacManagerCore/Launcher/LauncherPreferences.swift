@@ -60,8 +60,19 @@ public enum LocalCalculator {
             ? CalcNumberFormat(decimalSeparator: ",", groupingSeparator: " ") ?? .english : .english
         guard let result = CalcEngine.evaluate(query, now: now, calendar: calendar, format: format),
               case .value(let display, let copy) = result.payload else { return nil }
+        let labels: [String: (String, String)] = [
+            "Per Person": ("Na osobę", "Per person"), "Median": ("Mediana", "Median"),
+            "Count": ("Liczba", "Count"), "Standard Deviation": ("Odchylenie standardowe", "Standard deviation"),
+            "Sample Standard Deviation": ("Odchylenie standardowe próby", "Sample standard deviation"),
+            "Future Value": ("Wartość przyszła", "Future value"), "Present Value": ("Wartość obecna", "Present value"),
+            "Monthly Payment": ("Miesięczna rata", "Monthly payment"), "Loan Interest": ("Odsetki kredytu", "Loan interest"),
+            "Return": ("Stopa zwrotu", "Return"), "Mixed Units": ("Jednostki mieszane", "Mixed units")
+        ]
+        let label = result.targetBadge.flatMap { labels[$0] }
+        let subtitle = label.map { language == "pl" ? $0.0 : $0.1 }
+            ?? (language == "pl" ? "Kopiuj wynik" : "Copy result")
         return LauncherEntry(id: "calculator:result", title: display,
-            subtitle: language == "pl" ? "Kopiuj wynik" : "Copy result", symbol: "equal.circle",
+            subtitle: subtitle, symbol: "equal.circle",
             action: .copy(copy))
     }
 }

@@ -37,6 +37,12 @@ enum CalcTokenizer {
                 }
             }
 
+            if isDigit(ch), let fraction = unitFraction(chars, at: i) {
+                tokens.append(.number(fraction.value))
+                i = fraction.end
+                continue
+            }
+
             if isDigit(ch) || (ch == "." && i + 1 < chars.count && isDigit(chars[i + 1])) {
                 var text = ""
                 var seenDot = false
@@ -45,6 +51,7 @@ enum CalcTokenizer {
                     if isDigit(c) {
                         text.unicodeScalars.append(c)
                     } else if c == "," && functionDepth == nil && i + 1 < chars.count && isDigit(chars[i + 1])
+                        && !CalcLanguage.startsStatistics(tokens)
                     {
                         // grouping separator between digits - skip
                     } else if c == "." && !seenDot {
@@ -83,6 +90,12 @@ enum CalcTokenizer {
                 } else {
                     tokens.append(.number(value))
                 }
+                continue
+            }
+
+            if let mark = lengthMark(ch), i > 0, isDigit(chars[i - 1]) {
+                tokens.append(.ident(mark))
+                i += 1
                 continue
             }
 
@@ -195,6 +208,52 @@ enum CalcTokenizer {
             i += 1
         }
         return tokens
+    }
+
+    private static func unitFraction(_ chars: [Unicode.Scalar], at start: Int) -> (value: Double, end: Int)? {
+        guard let first = fractionInteger(chars, from: start) else { return nil }
+        var whole = 0.0
+        var numerator = first
+        if first.end < chars.count, chars[first.end].isWhitespace {
+            var next = first.end
+            while next < chars.count, chars[next].isWhitespace { next += 1 }
+            guard let part = fractionInteger(chars, from: next) else { return nil }
+            whole = first.value
+            numerator = part
+        }
+        guard numerator.end < chars.count, chars[numerator.end] == "/",
+            let denominator = fractionInteger(chars, from: numerator.end + 1), denominator.value != 0,
+            namesFractionUnit(chars, from: denominator.end) else { return nil }
+        return (whole + numerator.value / denominator.value, denominator.end)
+    }
+
+    private static func fractionInteger(_ chars: [Unicode.Scalar], from start: Int) -> (value: Double, end: Int)? {
+        var end = start
+        while end < chars.count, (48...57).contains(chars[end].value) { end += 1 }
+        guard end > start, end - start <= 15, end == chars.count || chars[end] != ".",
+            let value = Double(String(String.UnicodeScalarView(chars[start..<end]))) else { return nil }
+        return (value, end)
+    }
+
+    private static func namesFractionUnit(_ chars: [Unicode.Scalar], from index: Int) -> Bool {
+        if index < chars.count, lengthMark(chars[index]) != nil { return true }
+        var start = index
+        while start < chars.count, chars[start].isWhitespace { start += 1 }
+        var end = start
+        while end < chars.count, chars[end].isLetter || (end > start && chars[end].isNumber) { end += 1 }
+        guard end > start else { return false }
+        let name = String(String.UnicodeScalarView(chars[start..<end]))
+            .replacingOccurrences(of: "²", with: "2")
+            .replacingOccurrences(of: "³", with: "3")
+        return CalcUnits.byName[name] != nil || CalcUnits.byName[name.lowercased()] != nil
+    }
+
+    private static func lengthMark(_ ch: Unicode.Scalar) -> String? {
+        switch ch {
+        case "\"", "″", "”": return "inch"
+        case "'", "′", "’": return "ft"
+        default: return nil
+        }
     }
 
     private static func literalBase(_ prefix: Unicode.Scalar) -> CalcNumberBase? {
