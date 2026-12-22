@@ -48,6 +48,7 @@ public final class ClipboardService {
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let normalizer = ClipboardNormalizer()
     @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var restoreGeneration = 0
     @ObservationIgnored private var lastChangeCount: Int
     @ObservationIgnored private var captureTask: Task<Void, Never>?
     /// Entries whose deletion waits for the running capture.
@@ -311,17 +312,20 @@ public final class ClipboardService {
         return data
     }
 
-    /// Writes a retained entry to the pasteboard only if the same session still owns the read.
-    /// Records the pasteboard change count so capture does not reimport the restored copy.
+    /// Writes a retained entry to the pasteboard only if the same session and latest restore
+    /// request still own the read. Records the pasteboard change count so capture does not
+    /// reimport the restored copy, including during back-to-back sequential restores.
     @discardableResult public func restore(_ id: UUID) async -> Bool {
         expireEntries()
         guard running, !suspended, !Task.isCancelled, entries.contains(where: { $0.id == id }) else { return false }
         let token = generation
+        restoreGeneration += 1
+        let restoreToken = restoreGeneration
         do {
             let content = try await repository.restore(id, preferences: preferences, now: now())
             expireEntries()
-            guard running, !suspended, token == generation, !Task.isCancelled,
-                  entries.contains(where: { $0.id == id }) else { return false }
+            guard running, !suspended, token == generation, restoreToken == restoreGeneration,
+                  !Task.isCancelled, entries.contains(where: { $0.id == id }) else { return false }
             try pasteboard.restore(content)
             lastChangeCount = pasteboard.changeCount
             restoredID = id
@@ -330,7 +334,8 @@ public final class ClipboardService {
             failure = currentKeyAvailable ? nil : .keyUnavailable
             return true
         } catch {
-            if token == generation, !Task.isCancelled, !(error is CancellationError) {
+            if token == generation, restoreToken == restoreGeneration,
+               !Task.isCancelled, !(error is CancellationError) {
                 failure = error as? ClipboardFailure ?? .storage
             }
         }

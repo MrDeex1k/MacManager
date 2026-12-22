@@ -10,15 +10,18 @@ public struct HardwareSensorSnapshot: Sendable {
     /// The sample attempted CPU and GPU temperatures and fan inventory.
     public let isTemperatureAndFanSample: Bool
     public let powerWatts: Double?
+    public let dcInPowerWatts: Double?
 
     public init(uptime: Double, fans: FanInventory, readings: [HardwareSensorReading],
                 catalog: SensorCatalog = SensorCatalog(processor: ""), isStale: Bool = false,
-                powerWatts: Double? = nil, isSampled: Bool = true, isTemperatureAndFanSample: Bool = false) {
+                powerWatts: Double? = nil, dcInPowerWatts: Double? = nil,
+                isSampled: Bool = true, isTemperatureAndFanSample: Bool = false) {
         self.uptime = uptime; self.fans = fans; self.readings = readings
         self.catalog = catalog; self.isStale = isStale
         self.isSampled = isSampled
         self.isTemperatureAndFanSample = isTemperatureAndFanSample
         self.powerWatts = powerWatts
+        self.dcInPowerWatts = dcInPowerWatts
     }
 
     public static let empty = Self(uptime: 0, fans: .unavailable, readings: [], isSampled: false)
@@ -27,6 +30,17 @@ public struct HardwareSensorSnapshot: Sendable {
     public var gpuTemperature: Double? { aggregate(catalog.profile?.gpu) }
     public var availableGPUCount: Int {
         Set(readings.filter { $0.sensor.kind == .temperature && catalog.gpuKeys.contains($0.sensor.key) && $0.value != nil }.map(\.sensor.key)).count
+    }
+    /// Returns the highest valid RPM across the active fan inventory, or nil if unavailable, passive, or stale.
+    public var fastestFanRPM: Double? {
+        guard !isStale, case .fans(let count) = fans, (1...16).contains(count) else { return nil }
+        let expectedKeys = Set((0..<count).map { "F\(String($0, radix: 16, uppercase: true))Ac" })
+        return readings.compactMap { reading -> Double? in
+            guard reading.sensor.kind == .fan,
+                  expectedKeys.contains(reading.sensor.key),
+                  let value = reading.value else { return nil }
+            return value
+        }.max()
     }
     private func aggregate(_ group: SensorProfile.Group?) -> Double? {
         guard !isStale, let group else { return nil }
@@ -88,7 +102,10 @@ public actor HardwareSensorSampler {
         }
         var candidates = keys
         if request.fans { candidates.append("FNum") }
-        if request.kinds.contains(.power) { candidates.append("PSTR") }
+        if request.kinds.contains(.power) {
+            candidates.append(SensorCatalog.systemPowerKey)
+            candidates.append(SensorCatalog.dcInPowerKey)
+        }
         var deferred: Set<UInt32> = []
         for code in Set(candidates.compactMap(codeForKey)) {
             if let remaining = retryAfter[code], remaining > 0 {
@@ -146,7 +163,8 @@ public actor HardwareSensorSampler {
             successfulReads += 1
             return value
         }
-        let power = request.kinds.contains(.power) ? read("PSTR").flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } : nil
+        let power = request.kinds.contains(.power) ? read(SensorCatalog.systemPowerKey).flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } : nil
+        let dcInPower = request.kinds.contains(.power) ? read(SensorCatalog.dcInPowerKey).flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } : nil
         let fans = FanInventory(rawCount: request.fans ? read("FNum") : nil)
         var readings = keys.map {
             HardwareSensorReading(sensor: .init(key: $0, kind: .temperature), rawValue: read($0))
@@ -158,6 +176,7 @@ public actor HardwareSensorSampler {
             }
         }
         return HardwareSensorSnapshot(uptime: uptime, fans: fans, readings: readings, catalog: catalog,
-                                      powerWatts: power, isTemperatureAndFanSample: isTemperatureAndFanSample)
+                                      powerWatts: power, dcInPowerWatts: dcInPower,
+                                      isTemperatureAndFanSample: isTemperatureAndFanSample)
     }
 }

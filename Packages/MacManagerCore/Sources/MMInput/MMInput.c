@@ -63,7 +63,9 @@ MMScrollDeviceKind mm_scroll_local_device_kind(uint64_t sender_id) {
             CFRelease(acceleration);
         }
         io_registry_entry_t parent = IO_OBJECT_NULL;
-        if (!trackpad && depth + 1 < 8) IORegistryEntryGetParentEntry(entry, kIOServicePlane, &parent);
+        if (!trackpad && depth + 1 < 8 && IORegistryEntryGetParentEntry(entry, kIOServicePlane, &parent) != KERN_SUCCESS) {
+            parent = IO_OBJECT_NULL;
+        }
         IOObjectRelease(entry);
         entry = parent;
         if (trackpad) break;

@@ -110,8 +110,8 @@ enum CalcUnitCatalog {
         short ton|US Tons|907.18474|shortton,uston
         long ton|UK Tons|1016.0469088|longton,ukton
         temperature
-        °C|Celsius|1.0|c,°c,celsius,centigrade|273.15
-        °F|Fahrenheit|0.5555555555555556|f,°f,fahrenheit|255.3722222222222
+        °C|Celsius|1.0|c,°c,ºc,celsius,centigrade|273.15
+        °F|Fahrenheit|0.5555555555555556|f,°f,ºf,fahrenheit|255.3722222222222
         K|Kelvin|1.0|k,kelvin,kelvins
         time
         ms|Milliseconds|0.001|ms,millisecond,milliseconds

@@ -212,23 +212,6 @@
         }
       }
     },
-    "scroll.accessibility.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Accessibility / Device Control"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dostępność / Sterowanie urządzeniami"
-          }
-        }
-      }
-    },
     "scroll.inputMonitoring.title": {
       "extractionState": "manual",
       "localizations": {
@@ -1650,13 +1633,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Reverses the selected mouse scrolling axes. Trackpad gestures keep their system direction. Requires Accessibility and Input Monitoring access when enabled."
+            "value": "Reverses the selected mouse scrolling axes. Trackpad gestures keep their system direction. Requires “%@” and Input Monitoring access when enabled."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Odwraca przewijanie myszy w wybranych osiach. Gesty gładzika zachowują kierunek systemowy. Włączenie wymaga Dostępności i Monitorowania wprowadzania."
+            "value": "Odwraca przewijanie myszy w wybranych osiach. Gesty gładzika zachowują kierunek systemowy. Włączenie wymaga uprawnień „%@” i „Monitorowanie wprowadzania”."
           }
         }
       }
@@ -1691,13 +1674,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Inactive · Accessibility access required"
+            "value": "Inactive · “%@” access required"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nieaktywne · wymagana zgoda w Dostępności"
+            "value": "Nieaktywne · wymagane uprawnienie „%@”"
           }
         }
       }
@@ -1793,13 +1776,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open Accessibility"
+            "value": "Open “%@”"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Otwórz Dostępność"
+            "value": "Otwórz „%@”"
           }
         }
       }
@@ -3798,13 +3781,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Uses physical keys. No Accessibility permission is required. If another app intercepts the shortcut, choose another combination."
+            "value": "Uses physical keys. The “%@” permission is not required. If another app intercepts the shortcut, choose another combination."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Używa fizycznych klawiszy. Nie wymaga Dostępności. Jeśli inna aplikacja przechwytuje skrót, wybierz inną kombinację."
+            "value": "Używa fizycznych klawiszy. Nie wymaga uprawnienia „%@”. Jeśli inna aplikacja przechwytuje skrót, wybierz inną kombinację."
           }
         }
       }
@@ -4786,13 +4769,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Allow Accessibility"
+            "value": "Allow Access"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zezwól na Dostępność"
+            "value": "Zezwól na dostęp"
           }
         }
       }
@@ -4939,13 +4922,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Allow Accessibility for MacManager to control the Podcasts player."
+            "value": "Allow MacManager under “%@” to control Podcasts."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zezwól aplikacji MacManager na Dostępność, aby sterować Podcastami."
+            "value": "Aby sterować Podcastami, zezwól MacManagerowi w sekcji „%@”."
           }
         }
       }
@@ -4956,13 +4939,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Accessibility permission is required."
+            "value": "The “%@” permission is required."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Wymagana jest zgoda Dostępności."
+            "value": "Wymagane jest uprawnienie „%@”."
           }
         }
       }
@@ -4973,13 +4956,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Allow Accessibility in System Settings."
+            "value": "Allow MacManager under “%@” in System Settings."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zezwól na Dostępność w Ustawieniach systemowych."
+            "value": "Zezwól MacManagerowi w sekcji „%@” w Ustawieniach systemowych."
           }
         }
       }
@@ -5309,6 +5292,91 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ponów próbę"
+          }
+        }
+      }
+    },
+    "launcher.quickLook": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quick Look"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Szybki podgląd"
+          }
+        }
+      }
+    },
+    "sensors.power.dcIn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DC In Rail Power"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Moc zasilania DC"
+          }
+        }
+      }
+    },
+    "permission.accessibility": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accessibility"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dostępność"
+          }
+        }
+      }
+    },
+    "permission.deviceControl": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device Control and Data Access"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sterowanie urządzeniami i dostęp do danych"
+          }
+        }
+      }
+    },
+    "permission.protectionOverride": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System & App Protection Override"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obejście ochrony systemowej i aplikacji"
           }
         }
       }

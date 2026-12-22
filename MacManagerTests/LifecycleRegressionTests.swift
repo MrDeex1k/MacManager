@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import MacManagerCore
+import QuickLookUI
 import Testing
 
 /// Checks that a titled window qualifies only after it receives the main scene identifier.
@@ -484,4 +485,162 @@ private actor MusicStub: MusicPlayerAdapter {
     #expect(panel.makeFirstResponder(nil))
     panel.sendEvent(space)
     #expect(playbackCount == 1)
+}
+
+@MainActor @Test func launcherSearchFieldCellKeepsEditorVerticallyCentered() throws {
+    let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 32))
+    let cell = VerticallyCenteredTextFieldCell(textCell: "Search query")
+    cell.font = .systemFont(ofSize: 23)
+    cell.isEditable = true
+    cell.isSelectable = true
+    cell.isScrollable = true
+    cell.usesSingleLineMode = true
+    field.cell = cell
+    field.isBezeled = false
+    field.drawsBackground = false
+
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 100),
+                          styleMask: .borderless, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    window.contentView?.addSubview(field)
+
+    let bounds = field.bounds
+    let staticTitleRect = cell.titleRect(forBounds: bounds)
+    let staticDrawingRect = cell.drawingRect(forBounds: bounds)
+    #expect(abs(staticTitleRect.midY - bounds.midY) <= 1.5)
+    #expect(abs(staticDrawingRect.midY - bounds.midY) <= 1.5)
+    #expect(staticTitleRect.height <= bounds.height)
+
+    #expect(window.makeFirstResponder(field))
+    let editor = try #require(field.currentEditor())
+    let editorRect = field.convert(editor.frame, from: editor.superview)
+    #expect(abs(editorRect.midY - staticTitleRect.midY) <= 1.5)
+    #expect(editorRect.height <= bounds.height)
+    #expect(window.makeFirstResponder(nil))
+}
+
+@MainActor @Test func launcherTargetApplicationGuardRejectsSelfAndInactiveFrontmost() {
+    let selfPID = ProcessInfo.processInfo.processIdentifier
+    let selfApp = NSRunningApplication.current
+    #expect(LauncherController.capturableTarget(nil, selfPID: selfPID) == nil)
+    #expect(LauncherController.capturableTarget(selfApp, selfPID: selfPID) == nil)
+    #expect(!LauncherController.shouldActivateTarget(nil, selfPID: selfPID, frontmostPID: selfPID))
+    #expect(!LauncherController.shouldActivateTarget(selfApp, selfPID: selfPID, frontmostPID: selfPID))
+}
+
+/// Drives the real Quick Look panel through the launcher's responder chain.
+@MainActor @Test func launcherQuickLookKeepsLauncherOpenAndReturnsFocus() async throws {
+    let suite = "LauncherQuickLook-\(UUID())"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let file = root.appendingPathComponent("note.txt")
+    try Data("preview".utf8).write(to: file)
+    let preferences = PreferencesStore(defaults: defaults)
+    preferences.launcher.filesEnabled = true
+    preferences.launcher.folders = [root]
+    let session = SessionFixture()
+    let controller = LauncherController(preferences: preferences, testing: true, sessionMonitor: session.monitor)
+    defer { controller.stop(); session.monitor.stop() }
+    controller.start()
+    controller.show()
+    let launcher = try #require(NSApp.windows.compactMap { $0 as? LauncherPanel }.first { $0.isVisible })
+    #expect(await waitForLauncher { launcher.isKeyWindow })
+
+    // Same order as the row menu: the action runs before the menu call returns.
+    let menu = controller.beginRowMenu()
+    controller.previewEntry(LauncherEntry(id: "file:note", title: "note.txt", action: .file(file)))
+    controller.endRowMenu(menu)
+    #expect(controller.visible)
+    #expect(controller.quickLook.isOpen)
+    let preview = try #require(QLPreviewPanel.shared())
+    #expect(preview.dataSource === controller.quickLook)
+    #expect(await waitForLauncher { preview.isKeyWindow })
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(controller.visible && controller.quickLook.isOpen)
+
+    controller.quickLook.close(restoreFocus: true)
+    #expect(!controller.quickLook.isOpen)
+    #expect(await waitForLauncher { launcher.isKeyWindow && !preview.isVisible })
+    #expect(controller.visible)
+
+    controller.previewEntry(LauncherEntry(id: "file:note", title: "note.txt", action: .file(file)))
+    #expect(controller.quickLook.isOpen)
+    controller.hide(restoreFocus: false)
+    #expect(!controller.quickLook.isOpen && !controller.visible)
+    #expect(await waitForLauncher { !preview.isVisible })
+}
+
+@MainActor private func waitForLauncher(_ condition: () -> Bool) async -> Bool {
+    for _ in 0..<150 {
+        if condition() { return true }
+        try? await Task.sleep(for: .milliseconds(20))
+    }
+    return condition()
+}
+
+@MainActor private final class CopyingPasteboardStub: ClipboardPasteboard {
+    var changeCount = 0
+    var access: ClipboardAccess { .allowed }
+    func requestAccess() {}
+    func capture(exclusions: Set<String>) -> ClipboardCapture {
+        .content(ClipboardRawContent(kind: .text, data: Data("private clip".utf8)))
+    }
+    func restore(_ content: ClipboardRestoredContent) throws {}
+}
+
+/// Plaintext written for a clipboard preview must not outlive the preview, its entry or the session.
+@MainActor @Test func launcherQuickLookRemovesClipboardPlaintext() async throws {
+    let suite = "LauncherClipboardPreview-\(UUID())"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let base = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+    defer { try? FileManager.default.removeItem(at: base) }
+    var settings = ClipboardPreferences(); settings.enabled = true
+    let pasteboard = CopyingPasteboardStub()
+    let repository = ClipboardRepository(directory: base.appendingPathComponent("history"), keys: MemoryKey())
+    let service = ClipboardService(preferences: settings, pasteboard: pasteboard, repository: repository, storageExists: false)
+    await service.start()
+    defer { service.stop() }
+    pasteboard.changeCount += 1
+    service.poll()
+    #expect(await waitForLauncher { service.entries.count == 1 })
+    let id = try #require(service.entries.first?.id)
+
+    let store = LauncherQuickLookTempStore(directory: base.appendingPathComponent("preview"))
+    let quickLook = LauncherQuickLookController(tempStore: store)
+    let launcher = LauncherPanel()
+    launcher.quickLookController = quickLook
+    launcher.setFrame(NSRect(x: 100, y: 100, width: 200, height: 80), display: false)
+    launcher.makeKeyAndOrderFront(nil)
+    defer { quickLook.shutdown(); launcher.orderOut(nil) }
+    #expect(await waitForLauncher { launcher.isKeyWindow })
+    let entry = LauncherEntry(id: "clipboard:fixture", title: "Clip", action: .clipboard(id))
+    func open() async throws -> URL {
+        quickLook.show(entry: entry, options: .init(), clipboard: service)
+        #expect(await waitForLauncher { quickLook.isOpen })
+        let url = try #require(store.currentURL)
+        #expect(try Data(contentsOf: url) == Data("private clip".utf8))
+        return url
+    }
+
+    let closed = try await open()
+    quickLook.close()
+    #expect(!FileManager.default.fileExists(atPath: closed.path))
+    #expect(await waitForLauncher { !QLPreviewPanel.shared().isVisible })
+    launcher.makeKey()
+
+    let deleted = try await open()
+    quickLook.closeIfClipboardEntryIsGone(in: service)
+    #expect(quickLook.isOpen)
+    await service.delete(id)
+    quickLook.closeIfClipboardEntryIsGone(in: service)
+    #expect(!quickLook.isOpen)
+    #expect(!FileManager.default.fileExists(atPath: deleted.path))
+
+    quickLook.shutdown()
+    #expect(!FileManager.default.fileExists(atPath: store.directoryURL.path))
 }

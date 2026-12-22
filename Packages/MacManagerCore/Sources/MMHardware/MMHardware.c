@@ -9,14 +9,24 @@
 #include <math.h>
 #include <pthread.h>
 
+static pthread_once_t host_port_once = PTHREAD_ONCE_INIT;
+static mach_port_t cached_host_port = MACH_PORT_NULL;
+static void init_host_port(void) {
+    cached_host_port = mach_host_self();
+}
+static mach_port_t mm_host_port(void) {
+    pthread_once(&host_port_once, init_host_port);
+    return cached_host_port;
+}
+
 int32_t mm_cpu_read(MMCPUTicks *ticks) {
     if (!ticks) return kIOReturnBadArgument;
+    mach_port_t host = mm_host_port();
+    if (host == MACH_PORT_NULL) return kIOReturnError;
     host_cpu_load_info_data_t value = {0};
     mach_msg_type_number_t count = HOST_CPU_LOAD_INFO_COUNT;
-    mach_port_t host = mach_host_self();
     kern_return_t status = host_statistics(host, HOST_CPU_LOAD_INFO,
                                           (host_info_t)&value, &count);
-    mach_port_deallocate(mach_task_self(), host);
     if (status != KERN_SUCCESS) return status;
     if (count != HOST_CPU_LOAD_INFO_COUNT) return kIOReturnUnderrun;
     *ticks = (MMCPUTicks){
@@ -36,11 +46,11 @@ static void read_memory_constants(void) {
 
 int32_t mm_memory_read(MMMemory *memory) {
     if (!memory) return kIOReturnBadArgument;
+    mach_port_t host = mm_host_port();
+    if (host == MACH_PORT_NULL) return kIOReturnError;
     vm_statistics64_data_t value = {0};
     mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
-    mach_port_t host = mach_host_self();
     kern_return_t status = host_statistics64(host, HOST_VM_INFO64, (host_info64_t)&value, &count);
-    mach_port_deallocate(mach_task_self(), host);
     if (status != KERN_SUCCESS) return status;
     if (count < HOST_VM_INFO64_COUNT) return kIOReturnUnderrun;
     pthread_once(&memory_constants_once, read_memory_constants);

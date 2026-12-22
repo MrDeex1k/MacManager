@@ -20,7 +20,7 @@ struct ScrollSettingsView: View {
                     }
                     .toggleStyle(.switch)
                     .accessibilityIdentifier("scroll.enabled")
-                    Text(strings("scroll.description"))
+                    Text(strings.namingAppControl("scroll.description"))
                         .font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     if preferences.reverseMouseScroll {
@@ -34,13 +34,17 @@ struct ScrollSettingsView: View {
                         if preferences.scrollAxes.hasEnabledAxis { permissionControls }
                     }
                     HStack(spacing: 12) {
-                        Text(strings("scroll.status.\(state.scroll.status.rawValue)"))
+                        Text(state.scroll.status == .permissionRequired
+                            ? strings.namingAppControl("scroll.status.permissionRequired")
+                            : strings("scroll.status.\(state.scroll.status.rawValue)"))
                             .font(.callout)
                             .foregroundStyle(state.scroll.status == .active ? AppTheme.accent : .secondary)
                             .accessibilityIdentifier("scroll.status")
                         Spacer(minLength: 0)
                         if state.scroll.status == .permissionRequired || state.scroll.status == .inputMonitoringRequired {
-                            Button(strings(state.scroll.status == .inputMonitoringRequired ? "scroll.inputMonitoring.open" : "scroll.permission.open")) { state.scroll.showPermissionSettings() }
+                            Button(state.scroll.status == .inputMonitoringRequired
+                                ? strings("scroll.inputMonitoring.open")
+                                : strings.namingAppControl("scroll.permission.open")) { state.scroll.showPermissionSettings() }
                                 .buttonStyle(.glass)
                                 .accessibilityIdentifier("scroll.permission")
                         }
@@ -58,7 +62,7 @@ struct ScrollSettingsView: View {
     /// Reports both permissions and offers recovery controls when either one is missing.
     @ViewBuilder private var permissionControls: some View {
         let strings = state.strings
-        permissionRow(strings("scroll.accessibility.title"), granted: state.scroll.accessibilityGranted)
+        permissionRow(strings.appControlPermission, granted: state.scroll.accessibilityGranted)
         permissionRow(strings("scroll.inputMonitoring.title"), granted: state.scroll.inputMonitoringGranted)
         if !state.scroll.accessibilityGranted || !state.scroll.inputMonitoringGranted {
             Text(strings("scroll.setup.help"))

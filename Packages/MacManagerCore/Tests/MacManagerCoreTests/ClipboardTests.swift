@@ -1159,3 +1159,81 @@ func clipboardDeletionSurvivesALockWhileACaptureIsPending(resumesImmediately: Bo
     let stored = try await repository.load(preferences: .init(), now: Date())
     #expect(!stored.entries.contains { $0.id == id })
 }
+
+@Test func clipboardColorValueParsesPrefixedAndBareSixDigitHex() throws {
+    let bare = try #require(ClipboardColorValue(text: "1E293B"))
+    #expect(bare.hex == "#1E293B")
+    #expect(abs(bare.red - 0x1E / 255.0) < 0.0001)
+    #expect(abs(bare.green - 0x29 / 255.0) < 0.0001)
+    #expect(abs(bare.blue - 0x3B / 255.0) < 0.0001)
+    #expect(bare.alpha == 1.0)
+
+    let lowerBare = try #require(ClipboardColorValue(text: "  ff6600 \n"))
+    #expect(lowerBare.hex == "#FF6600")
+
+    #expect(ClipboardColorValue(text: "#abc")?.hex == "#AABBCC")
+    #expect(ClipboardColorValue(text: "#f008")?.hex == "#FF000088")
+    #expect(ClipboardColorValue(text: "#00ff88")?.hex == "#00FF88")
+    #expect(ClipboardColorValue(text: "#11223380")?.hex == "#11223380")
+
+    for rejected in ["", "fff", "ffff", "12345", "1234567", "12345678", "#12", "#12345", "#1234567", "#123456789", "GGGGGG", "hello!", "123456 789", String(repeating: "a", count: 40)] {
+        #expect(ClipboardColorValue(text: rejected) == nil, "Should reject: \(rejected)")
+    }
+}
+
+@MainActor @Test func clipboardSequentialRestoresDoNotRecaptureOrRace() async throws {
+    let directory = clipboardDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let repository = ClipboardRepository(directory: directory, keys: ClipboardTestKey())
+    let mock = ClipboardMock()
+    var settings = ClipboardPreferences(); settings.enabled = true
+    let service = ClipboardService(preferences: settings, pasteboard: mock, repository: repository, storageExists: false)
+    defer { service.stop() }
+    await service.start()
+
+    for (index, text) in ["first-item", "second-item"].enumerated() {
+        mock.copy(text); service.poll()
+        #expect(await waitUntil { service.entries.count == index + 1 })
+    }
+    let firstID = try #require(service.entries.first { $0.text == "first-item" }?.id)
+    let secondID = try #require(service.entries.first { $0.text == "second-item" }?.id)
+    let capturesBefore = mock.captures
+
+    #expect(await service.restore(firstID))
+    service.poll()
+    #expect(await service.restore(secondID))
+    service.poll()
+
+    #expect(service.restoredID == secondID)
+    #expect(mock.restored == Data("second-item".utf8))
+    #expect(mock.captures == capturesBefore)
+    #expect(service.entries.count == 2)
+}
+
+@MainActor @Test func clipboardLatestOverlappingRestoreWins() async throws {
+    let directory = clipboardDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let repository = ClipboardRepository(directory: directory, keys: ClipboardTestKey())
+    let mock = ClipboardMock()
+    var settings = ClipboardPreferences(); settings.enabled = true
+    let service = ClipboardService(preferences: settings, pasteboard: mock, repository: repository, storageExists: false)
+    defer { service.stop() }
+    await service.start()
+    for (index, text) in ["older", "newer"].enumerated() {
+        mock.copy(text); service.poll()
+        #expect(await waitUntil { service.entries.count == index + 1 })
+    }
+    let older = try #require(service.entries.first { $0.text == "older" }?.id)
+    let newer = try #require(service.entries.first { $0.text == "newer" }?.id)
+    let changesBefore = mock.changeCount
+
+    // Main-actor tasks start in creation order, so both requests are pending on the repository.
+    let first = Task { @MainActor in await service.restore(older) }
+    let second = Task { @MainActor in await service.restore(newer) }
+    let results = (await first.value, await second.value)
+
+    #expect(results == (false, true))
+    #expect(mock.restored == Data("newer".utf8))
+    #expect(mock.changeCount == changesBefore + 1)
+    #expect(service.restoredID == newer)
+}

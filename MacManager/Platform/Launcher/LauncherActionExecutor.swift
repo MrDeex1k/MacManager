@@ -35,7 +35,9 @@ import MacManagerCore
                 return .copied
             } catch { return .failed }
         case .file(let url):
-            guard options.filesEnabled, LauncherFileSearch.isWithinRoots(url, roots: options.folders),
+            guard options.filesEnabled,
+                  LauncherFileSearch.isWithinRoots(url, roots: options.folders),
+                  FileManager.default.fileExists(atPath: url.path),
                   NSWorkspace.shared.open(url) else { return .failed }
             return .opened
         case .section(let section): return .section(section)

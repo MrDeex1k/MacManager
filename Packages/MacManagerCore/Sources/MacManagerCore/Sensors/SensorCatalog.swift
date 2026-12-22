@@ -35,6 +35,8 @@ public struct SensorProfile: Equatable, Sendable {
 }
 
 public struct SensorCatalog: Equatable, Sendable {
+    public static let systemPowerKey = "PSTR"
+    public static let dcInPowerKey = "PD0R"
     public let identity: AppleSiliconIdentity?
     public let profile: SensorProfile?
     public var cpuKeys: [String] { profile?.cpu.keys ?? [] }

@@ -101,10 +101,10 @@ enum CalcUnits {
         return .value(input: 1, from: from, to: to, output: output)
     }
 
-    /// `expr unit` with no connector. c/f/k are excluded, so `5k` stays an app search.
+    /// `expr unit` with no connector. `k` is excluded so `5k` stays an app search; `c`/`f` convert temperatures.
     static func parseBareConversion(_ tokens: [CalcToken]) -> BareConversion? {
         guard tokens.count >= 2, case .ident(let fromName) = tokens[tokens.count - 1],
-            !["c", "f", "k"].contains(fromName),
+            fromName != "k",
             let from = byName[fromName],
             let mapping = autoTargets[from.symbol],
             let to = byName[mapping.to]
@@ -133,7 +133,7 @@ enum CalcUnits {
         // Weight
         "mg": ("g", false), "g": ("oz", false), "kg": ("lb", false), "oz": ("g", false),
         "lb": ("kg", false),
-        // Temperature (bare form requires a spelled/°-prefixed alias - see parseBareConversion)
+        // Temperature (bare `k` is excluded in parseBareConversion so `5k` stays an app search)
         "°C": ("f", false), "°F": ("c", false), "K": ("c", false),
         // Time
         "ms": ("s", false), "s": ("ms", false), "min": ("s", false), "hr": ("min", false),

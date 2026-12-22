@@ -120,6 +120,17 @@ struct IslandClipboardContent: View {
                     ClipboardThumbnailView(service: service, id: entry.id, kind: entry.record.kind, damaged: entry.damaged)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .accessibilityHidden(true)
+                } else if !entry.damaged, let text = entry.text, let color = ClipboardColorValue(text: text) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        RoundedRectangle(cornerRadius: 8)
+                            .fill(Color(red: color.red, green: color.green, blue: color.blue, opacity: color.alpha))
+                            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.24), lineWidth: 1))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        // Keep the copied text: six digits can also be a code, not a color.
+                        Text(text.trimmingCharacters(in: .whitespacesAndNewlines))
+                            .font(.callout.monospaced().weight(.medium))
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 } else {
                     Text(entry.damaged ? strings("clipboard.error.damagedEntry") :
                          entry.text.map { String($0.prefix(400)) } ?? strings("clipboard.image"))
