@@ -118,6 +118,31 @@ private func clipboardDirectory() -> URL {
     #expect(try await repo.load(preferences: .init(), now: now).entries.isEmpty)
 }
 
+@Test func clipboardCleanupKeepsFilesOfAnInsertInAnotherProcess() async throws {
+    let directory = clipboardDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let repo = ClipboardRepository(directory: directory, keys: ClipboardTestKey())
+    let now = Date(timeIntervalSince1970: 1_000_000)
+    try await repo.insert(ClipboardContent(kind: .text, data: Data("first".utf8)), preferences: .init(), now: now)
+
+    // The other process has written its files but not yet committed its row.
+    let other = ClipboardSQLStore(directory: directory)
+    try other.open()
+    try other.execute("BEGIN IMMEDIATE")
+    let id = UUID()
+    let paths = ["payload2", "preview2"].map { directory.appendingPathComponent("\(id.uuidString).\($0)") }
+    for path in paths { try Data([1, 2, 3]).write(to: path) }
+    #expect(try await repo.load(preferences: .init(), now: now).entries.count == 1)
+    #expect(paths.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
+    #expect(try await repo.nextExpiration(preferences: .init()) == .distantPast)
+
+    try other.execute("INSERT INTO entries(id, kind, captured, bytes, format) VALUES ('\(id.uuidString)', 'text', 1000000, 6, 2)")
+    try other.execute("COMMIT")
+    try await repo.maintain(preferences: .init(), now: now)
+    #expect(paths.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
+    #expect(try await repo.nextExpiration(preferences: .init()) != .distantPast)
+}
+
 @Test func clipboardPrivacyFiltersMarkersAndEitherSource() {
     for marker in ClipboardPrivacy.ignoredTypes {
         #expect(ClipboardPrivacy.shouldSkip(types: [marker], declaredSource: nil, foregroundSource: nil, exclusions: []))
@@ -957,6 +982,10 @@ func clipboardRichTextCapturePrecedenceAndGuards() throws {
     #expect(extract("<p title='a > b'>Visible</p>") == "Visible")
     #expect(extract("Before<!-- > hidden text -->After") == "BeforeAfter")
     #expect(extract("Before<!-- unfinished") == nil)
+    #expect(extract("<script>if (1 < 2) {}</script><p>Visible</p>") == "Visible")
+    #expect(extract(#"<script>x = "<!-- <p title='";</SCRIPT ><p>Visible</p>"#) == "Visible")
+    #expect(extract("<style>a::after { content: '</styles> <' }</style>Visible") == "Visible")
+    #expect(extract("<script>if (1 < 2) {}<p>Hidden</p>") == nil)
     #expect(extract(#"<p title="unfinished>Hidden"#) == nil)
     #expect(extract("<p>Za&#380;&#243;&#322;&#263; &lt; &gt; &#x1F600;</p>") == "Zażółć < > 😀")
     #expect(ClipboardRichText.rtf(Data(repeating: 65, count: ClipboardRichText.maximumInputBytes + 1)) == nil)

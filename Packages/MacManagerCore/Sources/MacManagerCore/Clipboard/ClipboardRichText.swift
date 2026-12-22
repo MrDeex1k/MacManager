@@ -23,7 +23,16 @@ enum ClipboardRichText {
         var index = html.startIndex
         var suppressed: String?
         while index < html.endIndex {
-            if html[index] == "<" {
+            if let name = suppressed {
+                // Script and style hold raw text: only their own closing tag ends them.
+                if closesRawText(name, in: html[index...]) {
+                    guard let end = tagEnd(in: html, after: index) else { return nil }
+                    suppressed = nil
+                    index = html.index(after: end)
+                } else {
+                    index = html.index(after: index)
+                }
+            } else if html[index] == "<" {
                 if html[index...].hasPrefix("<!--") {
                     guard let end = html[index...].range(of: "-->") else { return nil }
                     index = end.upperBound
@@ -34,14 +43,11 @@ enum ClipboardRichText {
                 let closing = raw.hasPrefix("/")
                 let name = raw.drop(while: { $0 == "/" }).prefix(while: { $0.isLetter || $0.isNumber }).lowercased()
                 if name == "script" || name == "style" {
-                    if closing && suppressed == name { suppressed = nil }
-                    else if !closing && suppressed == nil { suppressed = name }
-                } else if suppressed == nil && (name == "br" || (closing && ["p", "div", "li", "tr"].contains(name))) {
+                    if !closing { suppressed = name }
+                } else if name == "br" || (closing && ["p", "div", "li", "tr"].contains(name)) {
                     result.append("\n")
                 }
                 index = html.index(after: end)
-            } else if suppressed != nil {
-                index = html.index(after: index)
             } else if html[index] == "&", let end = html[index...].prefix(12).firstIndex(of: ";") {
                 let entity = String(html[html.index(after: index)..<end])
                 if let decoded = decodeEntity(entity) {
@@ -58,6 +64,13 @@ enum ClipboardRichText {
         }
         guard suppressed == nil else { return nil }
         return valid(result.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    private static func closesRawText(_ name: String, in rest: Substring) -> Bool {
+        guard rest.first == "<" else { return false }
+        let head = rest.prefix(name.count + 2)
+        guard head.lowercased() == "</" + name, let next = rest[head.endIndex...].first else { return false }
+        return next == ">" || next == "/" || next.isWhitespace
     }
 
     /// A greater-than sign inside a quoted attribute does not end its tag.
