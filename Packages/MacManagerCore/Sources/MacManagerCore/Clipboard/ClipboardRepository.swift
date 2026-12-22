@@ -232,9 +232,11 @@ public actor ClipboardRepository {
     }
 
     /// Encrypts and stores a new copy unless it duplicates the latest payload. The returned
-    /// mutation includes retention removals even when the copy is a duplicate.
+    /// mutation includes retention removals even when the copy is a duplicate. Entries in
+    /// `removing` leave with the insertion, before retention could evict others in their place.
     @discardableResult
-    public func insert(_ content: ClipboardContent, preferences: ClipboardPreferences, now: Date) throws -> ClipboardMutation {
+    public func insert(_ content: ClipboardContent, preferences: ClipboardPreferences, now: Date,
+                       removing: Set<UUID> = []) throws -> ClipboardMutation {
         guard memoryAccessAllowed else { throw CancellationError() }
         try Task.checkCancellation()
         guard content.isValid, preferences.isValid else { throw ClipboardFailure.tooLarge }
@@ -280,6 +282,8 @@ public actor ClipboardRepository {
             if error is CancellationError { throw error }
             throw ClipboardFailure.storage
         }
+        try remove(removing)
+        removed.formUnion(removing)
         removed.formUnion(try prune(preferences: preferences, now: now))
         let record = ClipboardRecord(id: id, kind: content.kind, capturedAt: now, storedBytes: bytes)
         let entry = ClipboardEntry(record: record, text: compactText(preview.text),

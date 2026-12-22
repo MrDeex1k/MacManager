@@ -50,6 +50,8 @@ public final class ClipboardService {
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var lastChangeCount: Int
     @ObservationIgnored private var captureTask: Task<Void, Never>?
+    /// Entries whose deletion waits for the running capture.
+    @ObservationIgnored private var pendingDeletions: Set<UUID> = []
     @ObservationIgnored private var refreshID = UUID()
     @ObservationIgnored private var refreshTask: (id: UUID, operation: Task<ClipboardLibrary, Error>)?
     @ObservationIgnored private var storageStarted: Bool
@@ -162,7 +164,8 @@ public final class ClipboardService {
                     let content = try await self.normalizer.normalize(raw)
                     guard token == self.generation, self.running, !self.suspended,
                           self.pasteboard.access == .allowed, !Task.isCancelled else { return }
-                    let change = try await self.repository.insert(content, preferences: self.preferences, now: capturedAt)
+                    let change = try await self.repository.insert(content, preferences: self.preferences, now: capturedAt,
+                                                                  removing: self.pendingDeletions)
                     guard token == self.generation, !Task.isCancelled else { return }
                     self.refreshID = UUID() // A load begun before this insertion must not overwrite its delta.
                     self.storageStarted = true
@@ -335,19 +338,29 @@ public final class ClipboardService {
     }
 
     /// Deletes one entry without losing a different copy that is waiting for capture or storage.
+    /// The deletion commits even if the session locks or stops while it waits.
     public func delete(_ id: UUID) async {
-        while running, !suspended, let captureTask { await captureTask.value }
         guard running, !suspended else { return }
-        invalidateCapture(discardingUnreadCopy: false)
+        pendingDeletions.insert(id)
+        defer { pendingDeletions.remove(id) }
+        while let captureTask { await captureTask.value }
+        // A history load that is already running may have read the entry, so it is repeated.
+        var reload = refreshTask != nil
+        if running, !suspended { invalidateCapture(discardingUnreadCopy: false) }
         let token = generation
         do {
             try await repository.delete([id])
             // Another mutation can advance the generation while this permanent deletion commits.
             guard running, !suspended else { return }
+            reload = reload || refreshTask != nil
             refreshID = UUID()
             entries.removeAll { $0.id == id }
             if restoredID == id { restoredID = nil }
-        } catch { if token == generation { failure = error as? ClipboardFailure ?? .storage } }
+            if reload { await refresh() }
+        } catch {
+            if reload { await refresh() }
+            if token == generation { failure = error as? ClipboardFailure ?? .storage }
+        }
     }
 
     public func clear() async {
