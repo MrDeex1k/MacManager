@@ -35,9 +35,16 @@ enum CalcDateSpan {
             count = direction * (abs(days) / 7 * perWeek + remainderCount)
         }
         let polish = calendar.locale?.language.languageCode?.identifier == "pl"
-        let suffix = polish ? (isWork ? " dni roboczych" : " dni")
+        let suffix = polish ? polishSuffix(abs(count), isWork: isWork)
             : (isWork ? (abs(count) == 1 ? " workday" : " workdays") : (abs(count) == 1 ? " day" : " days"))
         return CalcResult(expression: raw, sourceBadge: parts[0], targetBadge: parts[1],
                           payload: .number(Double(count), suffix: suffix))
+    }
+
+    private static func polishSuffix(_ count: Int, isWork: Bool) -> String {
+        if count == 1 { return isWork ? " dzień roboczy" : " dzień" }
+        guard isWork else { return " dni" }
+        let isFew = (2...4).contains(count % 10) && !(12...14).contains(count % 100)
+        return isFew ? " dni robocze" : " dni roboczych"
     }
 }

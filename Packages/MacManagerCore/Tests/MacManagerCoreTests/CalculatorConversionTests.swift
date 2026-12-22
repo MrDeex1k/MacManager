@@ -146,11 +146,26 @@ import Testing
         ("2 * (100 mi / 4 gal) to mpg", "50 mpg"),
         ("(100 mi / 4 gal) / 2 to mpg", "12.5 mpg"),
         ("100 mi / 4 gal split 2 to mpg", "12.5 mpg"),
-        ("1 / (100 mi / 4 gal) to l/100km", "9.408583333 L/100km")
+        ("1 / (100 mi / 4 gal) to l/100km", "9.408583333 L/100km"),
+        ("sum(100 mi / 4 gal, 100 mi / 4 gal) to mpg", "50 mpg"),
+        ("average(100 mi / 4 gal, 200 mi / 4 gal) to mpg", "37.5 mpg"),
+        ("100 mi / 4 gal + 100 mi / 4 gal to mpg", "50 mpg"),
+        ("100 mi / 4 gal + 10% to mpg", "27.5 mpg"),
+        ("-(100 mi / 4 gal) to mpg", "-25 mpg"),
+        ("abs(100 mi / 4 gal) to mpg", "25 mpg"),
+        ("round((100 mi / 4 gal), 2) to km / l", "10.62859269 km/L"),
+        ("(100 mi / 4 gal) ^ 1 to mpg", "25 mpg"),
+        ("(1 / (25 mpg)) to mpg", "25 mpg"),
+        ("25 mpg to km/l", "10.62859269 km/L"),
+        ("25 mpg to km / l", "10.62859269 km/L"),
+        ("25 mpg to l / km", "0.09408583333 L/km"),
+        ("100 mi / 4 gal to km / l", "10.62859269 km/L"),
+        ("100 mi / gal to mpg", "100 mpg")
     ] {
         #expect(LocalCalculator.result(query, language: "en")?.action == .copy(expected), "Query: \(query)")
     }
-    for query in ["(5 m * 4 m) / 2 to mpg", "2 * (5 m * 4 m) to l/100km"] {
+    for query in ["(5 m * 4 m) / 2 to mpg", "2 * (5 m * 4 m) to l/100km", "1 / (5 m2) to mpg",
+                  "sum(5 m2, 100 mi / 4 gal) to mpg", "count(100 mi / 4 gal) to mpg", "25 mpg to m2"] {
         #expect(LocalCalculator.result(query, language: "en") == nil)
     }
 }

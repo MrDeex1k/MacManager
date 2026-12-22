@@ -77,3 +77,47 @@ import Testing
     let localized = try #require(CalcTimeZone.evaluate("2026-07-01 at 12pm et in utc", now: now, calendar: polish))
     if case .value(let text, _) = localized.payload { #expect(text.contains(" o ")) } else { Issue.record("Expected value") }
 }
+
+@Test func calculatorPolishDayCountsUseTheRightForm() throws {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = .gmt
+    calendar.locale = Locale(identifier: "pl_PL")
+    let now = try #require(calendar.date(from: DateComponents(year: 2024, month: 3, day: 4)))
+    for (query, count, suffix) in [
+        ("days between 2024-03-04 and 2024-03-05", 1.0, " dzień"),
+        ("days between 2024-03-05 and 2024-03-04", -1, " dzień"),
+        ("days between 2024-03-04 and 2024-03-06", 2, " dni"),
+        ("workdays between 2024-03-04 and 2024-03-05", 1, " dzień roboczy"),
+        ("workdays between 2024-03-04 and 2024-03-07", 3, " dni robocze"),
+        ("workdays between 2024-03-04 and 2024-03-11", 5, " dni roboczych"),
+        ("workdays between 2024-03-04 and 2024-03-20", 12, " dni roboczych"),
+        ("workdays between 2024-03-04 and 2024-04-03", 22, " dni robocze"),
+        ("workdays between 2024-03-04 and 2024-03-04", 0, " dni roboczych")
+    ] {
+        #expect(CalcEngine.evaluate(query, now: now, calendar: calendar)?.payload == .number(count, suffix: suffix),
+                "Query: \(query)")
+    }
+}
+
+@Test func calculatorBoundaryArithmeticAndZoneSpellings() throws {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = .gmt
+    calendar.locale = Locale(identifier: "en_GB")
+    let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 7, day: 10, hour: 9)))
+    func answer(_ query: String) -> CalcResult.Payload? {
+        CalcEngine.evaluate(query, now: now, calendar: calendar)?.payload
+    }
+    let expected = try #require(answer("2026-07-31 + 2 days"))
+    #expect(answer("end of month + 2 days") == expected)
+    #expect(answer("end  of month  + 2 days") == expected)
+    #expect(answer("start of next month + 1 day") == expected)
+    #expect(answer("end of month") != nil)
+    #expect(answer("end of story + 2 days") == nil)
+    func zone(_ query: String) -> CalcResult.Payload? {
+        CalcTimeZone.evaluate(query, now: now, calendar: calendar)?.payload
+    }
+    let range = try #require(zone("9am-5pm et in utc"))
+    #expect(zone("9am\u{2013}5pm et in utc") == range)
+    let dated = try #require(zone("tomorrow at 1pm et in utc"))
+    #expect(zone("tomorrow at 1 pm et in utc") == dated)
+}

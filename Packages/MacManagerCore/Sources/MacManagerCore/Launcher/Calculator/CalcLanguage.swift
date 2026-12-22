@@ -46,14 +46,20 @@ enum CalcLanguage {
         return result
     }
 
+    private static let statisticHeads: [([CalcToken], String)] = [
+        ([.ident("median"), .ident("of")], "median"),
+        ([.ident("count"), .ident("of")], "count"),
+        ([.ident("standard"), .ident("deviation"), .ident("of")], "stddev"),
+        ([.ident("sample"), .ident("standard"), .ident("deviation"), .ident("of")], "samplestddev")
+    ]
+
+    /// `median of 1,3,2` lists its values the way `median(1,3,2)` does.
+    static func startsStatistics(_ tokens: [CalcToken]) -> Bool {
+        statisticHeads.contains { tokens.starts(with: $0.0) }
+    }
+
     static func statistics(_ tokens: [CalcToken], query: String, rates: CurrencyRates?, region: String?) -> CalcResult? {
-        let heads: [([CalcToken], String)] = [
-            ([.ident("median"), .ident("of")], "median"),
-            ([.ident("count"), .ident("of")], "count"),
-            ([.ident("standard"), .ident("deviation"), .ident("of")], "stddev"),
-            ([.ident("sample"), .ident("standard"), .ident("deviation"), .ident("of")], "samplestddev")
-        ]
-        guard let (head, name) = heads.first(where: { tokens.starts(with: $0.0) }) else { return nil }
+        guard let (head, name) = statisticHeads.first(where: { tokens.starts(with: $0.0) }) else { return nil }
         var list = Array(tokens.dropFirst(head.count))
         var depth = 0
         for index in list.indices {

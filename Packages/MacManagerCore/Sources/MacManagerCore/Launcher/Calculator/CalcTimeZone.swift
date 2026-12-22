@@ -11,7 +11,9 @@ enum CalcTimeZone {
         if normalized.contains(",") || normalized.contains(" and ") {
             if let result = worldClock(normalized, now: now, calendar: calendar) { return result }
         }
-        if normalized.contains("-") || normalized.contains(" until ") || normalized.contains(" to ") {
+        if normalized.contains("-") || normalized.contains("\u{2013}") || normalized.contains(" until ")
+            || normalized.contains(" to ")
+        {
             if let result = clockRange(normalized, now: now, calendar: calendar) { return result }
         }
         if let result = datedMoment(normalized, now: now, calendar: calendar) { return result }

@@ -58,7 +58,7 @@ enum CalcRounding {
         }
         let output = text + suffix
         return CalcResult(expression: query, sourceBadge: "Expression", targetBadge: fraction ? "Fraction" : "Rounded",
-                          payload: .value(display: CalcFormatter.grouped(text) + suffix, copyText: output))
+                          payload: .value(display: fraction ? output : CalcFormatter.grouped(text) + suffix, copyText: output))
     }
 
     private static func simplestFraction(_ value: Double) -> (Int, Int)? {

@@ -51,6 +51,7 @@ enum CalcTokenizer {
                     if isDigit(c) {
                         text.unicodeScalars.append(c)
                     } else if c == "," && functionDepth == nil && i + 1 < chars.count && isDigit(chars[i + 1])
+                        && !CalcLanguage.startsStatistics(tokens)
                     {
                         // grouping separator between digits - skip
                     } else if c == "." && !seenDot {
@@ -242,6 +243,8 @@ enum CalcTokenizer {
         while end < chars.count, chars[end].isLetter || (end > start && chars[end].isNumber) { end += 1 }
         guard end > start else { return false }
         let name = String(String.UnicodeScalarView(chars[start..<end]))
+            .replacingOccurrences(of: "²", with: "2")
+            .replacingOccurrences(of: "³", with: "3")
         return CalcUnits.byName[name] != nil || CalcUnits.byName[name.lowercased()] != nil
     }
 

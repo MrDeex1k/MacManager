@@ -12,6 +12,8 @@ final class UnitDef: Equatable, Sendable {
     let offset: Double
     let derivedDimension: CalcDimension?
     let currency: CurrencyDef?
+    /// Fuel use shares its dimension with an area, so only its origin tells `km / l` from `1/m²`.
+    let isFuelRatio: Bool
 
     var dimension: CalcDimension? { derivedDimension ?? category.dimension }
 
@@ -33,7 +35,8 @@ final class UnitDef: Equatable, Sendable {
 
     @inline(never) init(
         _ symbol: String, _ name: String, _ category: UnitCategory, _ factor: Double,
-        offset: Double = 0, dimension: CalcDimension? = nil, currency: CurrencyDef? = nil
+        offset: Double = 0, dimension: CalcDimension? = nil, currency: CurrencyDef? = nil,
+        isFuelRatio: Bool = false
     ) {
         self.symbol = symbol
         self.name = name
@@ -42,5 +45,6 @@ final class UnitDef: Equatable, Sendable {
         self.offset = offset
         derivedDimension = dimension
         self.currency = currency
+        self.isFuelRatio = isFuelRatio || category == .fuelEconomy || category == .fuelConsumption
     }
 }

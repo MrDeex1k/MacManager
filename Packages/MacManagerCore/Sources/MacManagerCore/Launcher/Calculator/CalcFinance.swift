@@ -64,7 +64,8 @@ enum CalcFinance {
             let monthlyRate = annualRate / 12
             let factor = monthlyRate == 0 ? 1 / periods : monthlyRate / (-expm1(-periods * log1p(monthlyRate)))
             let payment = principal.amount * factor
-            output = mode == 2 ? payment : payment * periods - principal.amount
+            // Without a rate there is no interest; the subtraction would leave a rounding residue.
+            output = mode == 2 ? payment : monthlyRate == 0 ? 0 : payment * periods - principal.amount
         }
         guard output.isFinite else { return nil }
         let badge = ["Future Value", "Present Value", "Monthly Payment", "Loan Interest"][mode]

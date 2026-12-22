@@ -125,7 +125,7 @@ extension CalcTimeZone {
     private static func clockTokens(_ words: [String]) -> [String] {
         var tokens: [String] = []
         for word in words where word != "at" && word != "on" {
-            if word == "am" || word == "pm", let last = tokens.last, parseClock(last) != nil,
+            if word == "am" || word == "pm", let last = tokens.last,
                 parseClock(last + word) != nil
             {
                 tokens[tokens.count - 1] = last + word
