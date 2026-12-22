@@ -216,3 +216,28 @@ private actor RecoveringLookup {
     service.setRefreshInterval(3600)
     #expect(service.nextRefreshDeadline == 60)
 }
+
+@MainActor @Test func shorteningTheRefreshIntervalAlsoShortensAPendingFailureRetry() async {
+    let service = NetworkService { throw URLError(.timedOut) }
+    service.setRefreshInterval(3600)
+    service.update(NetworkEnvironment(online: true), now: 0)
+    var last: TimeInterval = 0
+    for _ in 0..<7 {
+        last = service.nextRefreshDeadline ?? .infinity
+        await service.refresh(now: last)
+    }
+    #expect(service.nextRefreshDeadline == last + 3600)
+    service.setRefreshInterval(900)
+    #expect(service.nextRefreshDeadline == last + 900)
+    service.setRefreshInterval(3600)
+    #expect(service.nextRefreshDeadline == last + 900)
+}
+
+@MainActor @Test func changingTheRefreshIntervalKeepsARouteChangeDeadline() async {
+    let service = NetworkService { throw URLError(.timedOut) }
+    service.update(NetworkEnvironment(online: true), now: 0)
+    await service.refresh(now: 0)
+    service.pathChanged(now: 100)
+    service.setRefreshInterval(30)
+    #expect(service.nextRefreshDeadline == 102)
+}

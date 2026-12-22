@@ -9,15 +9,22 @@ public final class NetworkService {
     public private(set) var observedAt: Date?
     public private(set) var enabled: Bool
     public private(set) var refreshIntervalSeconds: Double = 900
-    @ObservationIgnored private var periodicDeadline = false
+    private enum Deadline { case fixed, periodic, failureRetry }
+    @ObservationIgnored private var deadline = Deadline.fixed
     public var nextRefreshDeadline: TimeInterval? {
         enabled && !suspended && receivedEnvironment && environment.online && request == nil ? nextAttempt : nil
     }
     /// Updates the regular lookup cadence without replacing a route-change or cancellation deadline.
+    /// A failure retry can only move earlier, so that it never waits longer than the new cadence.
     public func setRefreshInterval(_ seconds: Double) {
         guard seconds.isFinite, seconds >= 30 else { return }
         refreshIntervalSeconds = seconds
-        if periodicDeadline, let lastAttempt { nextAttempt = lastAttempt + seconds }
+        guard let lastAttempt else { return }
+        switch deadline {
+        case .fixed: break
+        case .periodic: nextAttempt = lastAttempt + seconds
+        case .failureRetry: nextAttempt = min(nextAttempt, lastAttempt + seconds)
+        }
     }
     @ObservationIgnored private let lookup: @Sendable () async throws -> String
     @ObservationIgnored private let diagnostics: DiagnosticsStore?
@@ -82,7 +89,7 @@ public final class NetworkService {
     public func refresh(now: TimeInterval, manual: Bool = false) async {
         guard !Task.isCancelled, enabled, !suspended, receivedEnvironment, environment.online, request == nil,
               manual || now >= nextAttempt else { return }
-        lastAttempt = now; nextAttempt = now + refreshIntervalSeconds; periodicDeadline = true
+        lastAttempt = now; nextAttempt = now + refreshIntervalSeconds; deadline = .periodic
         publicAddress = nil; observedAt = nil; state = .loading
         let token = generation
         let task = Task {
@@ -101,7 +108,7 @@ public final class NetworkService {
         } catch {
             guard generation == token else { return }
             if Task.isCancelled || task.isCancelled {
-                periodicDeadline = false
+                deadline = .fixed
                 nextAttempt = now + 30
                 state = restingState
                 return
@@ -123,7 +130,7 @@ public final class NetworkService {
     private func scheduleFailureRetry(after now: TimeInterval) {
         let delay = 60 * pow(2, Double(min(consecutiveFailures, 10)))
         consecutiveFailures += 1
-        periodicDeadline = false
+        deadline = .failureRetry
         nextAttempt = now + min(delay, refreshIntervalSeconds)
     }
 
@@ -134,7 +141,7 @@ public final class NetworkService {
     }
 
     private func invalidate() {
-        periodicDeadline = false; consecutiveFailures = 0
+        deadline = .fixed; consecutiveFailures = 0
         generation += 1; request?.cancel(); request = nil
         publicAddress = nil; observedAt = nil
     }
