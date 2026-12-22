@@ -55,6 +55,11 @@ final class LauncherQuickLookController: NSObject, QLPreviewPanelDataSource, QLP
             return
         }
 
+        let hadOpenPreview = isOpen
+        if case .clipboard = entry.action, hadOpenPreview {
+            close(restoreFocus: false)
+        }
+
         previewTask?.cancel()
         previewTask = nil
         previewGeneration += 1
@@ -63,22 +68,37 @@ final class LauncherQuickLookController: NSObject, QLPreviewPanelDataSource, QLP
         switch entry.action {
         case .file(let url):
             tempStore.clearCurrent()
-            present(url: url, title: entry.title, clipboardID: nil)
+            let resolvedURL = url.standardizedFileURL.resolvingSymlinksInPath()
+            present(url: resolvedURL, title: entry.title, clipboardID: nil)
         case .clipboard(let id):
-            guard let clipboard else { return }
+            guard let clipboard else {
+                if hadOpenPreview { onClose?() }
+                return
+            }
             let title = entry.title
             previewTask = Task { [weak self] in
                 guard let self else { return }
                 guard let content = await clipboard.content(id),
                       !Task.isCancelled,
                       self.previewGeneration == token,
-                      !clipboard.suspended else { return }
+                      !clipboard.suspended else {
+                    if hadOpenPreview, self.previewGeneration == token, !Task.isCancelled {
+                        self.onClose?()
+                    }
+                    return
+                }
                 let ext = content.kind == .image ? "png" : "txt"
                 guard let tempURL = try? self.tempStore.writePreview(data: content.data, fileExtension: ext, id: id) else {
+                    if hadOpenPreview, self.previewGeneration == token, !Task.isCancelled {
+                        self.onClose?()
+                    }
                     return
                 }
                 guard !Task.isCancelled, self.previewGeneration == token, !clipboard.suspended else {
                     self.tempStore.clearCurrent()
+                    if hadOpenPreview, self.previewGeneration == token, !Task.isCancelled {
+                        self.onClose?()
+                    }
                     return
                 }
                 self.present(url: tempURL, title: title, clipboardID: id)
@@ -166,7 +186,7 @@ final class LauncherQuickLookController: NSObject, QLPreviewPanelDataSource, QLP
     private func currentMatch(entry: LauncherEntry, currentURL: URL) -> Bool {
         switch entry.action {
         case .file(let url):
-            return url.standardizedFileURL == currentURL.standardizedFileURL
+            return url.standardizedFileURL.resolvingSymlinksInPath() == currentURL.standardizedFileURL.resolvingSymlinksInPath()
         case .clipboard(let id):
             return currentURL.deletingPathExtension().lastPathComponent == id.uuidString
         default:

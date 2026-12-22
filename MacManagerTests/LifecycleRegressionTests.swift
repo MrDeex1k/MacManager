@@ -644,3 +644,55 @@ private actor MusicStub: MusicPlayerAdapter {
     quickLook.shutdown()
     #expect(!FileManager.default.fileExists(atPath: store.directoryURL.path))
 }
+
+/// Switching Quick Look from an open preview to another clipboard entry whose load fails
+/// must close the previous preview, remove its temporary file, and return focus.
+@MainActor @Test func launcherQuickLookClosesPreviousPreviewWhenNextClipboardLoadFails() async throws {
+    let suite = "LauncherClipboardPreviewFail-\(UUID())"
+    let base = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+    defer { try? FileManager.default.removeItem(at: base) }
+    var settings = ClipboardPreferences(); settings.enabled = true
+    let pasteboard = CopyingPasteboardStub()
+    let historyDir = base.appendingPathComponent("history")
+    let repository = ClipboardRepository(directory: historyDir, keys: MemoryKey())
+    let service = ClipboardService(preferences: settings, pasteboard: pasteboard, repository: repository, storageExists: false)
+    await service.start()
+    defer { service.stop() }
+    pasteboard.changeCount += 1
+    service.poll()
+    #expect(await waitForLauncher { service.entries.count == 1 })
+    let firstID = try #require(service.entries.first?.id)
+
+    let store = LauncherQuickLookTempStore(directory: base.appendingPathComponent("preview"))
+    let quickLook = LauncherQuickLookController(tempStore: store)
+    var closeNotifications = 0
+    quickLook.onClose = { closeNotifications += 1 }
+    let launcher = LauncherPanel()
+    launcher.quickLookController = quickLook
+    launcher.setFrame(NSRect(x: 100, y: 100, width: 200, height: 80), display: false)
+    launcher.makeKeyAndOrderFront(nil)
+    defer { quickLook.shutdown(); launcher.orderOut(nil) }
+    #expect(await waitForLauncher { launcher.isKeyWindow })
+
+    let firstEntry = LauncherEntry(id: "clipboard:first", title: "First", action: .clipboard(firstID))
+    quickLook.show(entry: firstEntry, options: .init(), clipboard: service)
+    #expect(await waitForLauncher { quickLook.isOpen })
+    let firstURL = try #require(store.currentURL)
+    #expect(FileManager.default.fileExists(atPath: firstURL.path))
+
+    // Remove the underlying encrypted payload so the next clipboard load fails while the entry stays listed.
+    if let files = try? FileManager.default.contentsOfDirectory(at: historyDir, includingPropertiesForKeys: nil) {
+        for url in files where url.pathExtension == "bin" || url.lastPathComponent.contains(firstID.uuidString) {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+    let payloadsDir = historyDir.appendingPathComponent("payloads", isDirectory: true)
+    try? FileManager.default.removeItem(at: payloadsDir)
+
+    quickLook.show(entry: firstEntry, options: .init(), clipboard: service)
+    #expect(!quickLook.isOpen)
+    #expect(!FileManager.default.fileExists(atPath: firstURL.path))
+    #expect(await waitForLauncher { closeNotifications == 1 })
+    #expect(!quickLook.isOpen)
+    #expect(store.currentURL == nil)
+}

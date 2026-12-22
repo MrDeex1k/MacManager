@@ -34,6 +34,7 @@ public final class LauncherQuickLookTempStore: @unchecked Sendable {
     private let fileManager = FileManager.default
     private let directory: URL
     private var currentFile: URL?
+    private var pendingRemovals: Set<URL> = []
     private static let directoryPrefix = "MacManagerQuickLook-"
 
     public init(directory: URL? = nil) {
@@ -108,9 +109,16 @@ public final class LauncherQuickLookTempStore: @unchecked Sendable {
     }
 
     private func removeCurrentLocked() {
-        guard let url = currentFile else { return }
-        currentFile = nil
-        Self.secureRemove(url, fileManager: fileManager)
+        if let url = currentFile {
+            currentFile = nil
+            pendingRemovals.insert(url)
+        }
+        for url in pendingRemovals {
+            Self.secureRemove(url, fileManager: fileManager)
+            if !fileManager.fileExists(atPath: url.path) {
+                pendingRemovals.remove(url)
+            }
+        }
     }
 
     private static func secureRemove(_ url: URL, fileManager: FileManager) {
