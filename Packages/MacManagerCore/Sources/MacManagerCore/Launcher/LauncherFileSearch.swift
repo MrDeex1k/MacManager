@@ -146,7 +146,8 @@ private final class SpotlightSearchOperation: @unchecked Sendable {
             let url = URL(fileURLWithPath: path)
             let resolved = url.standardizedFileURL.resolvingSymlinksInPath().path
             guard paths.contains(where: { resolved == $0 || resolved.hasPrefix($0 == "/" ? "/" : $0 + "/") }),
-                  !url.pathComponents.contains(where: { $0.hasPrefix(".") || $0.lowercased().hasSuffix(".app") }) else { continue }
+                  !url.pathComponents.contains(where: { $0.hasPrefix(".") || $0.lowercased().hasSuffix(".app") }),
+                  FileManager.default.fileExists(atPath: resolved) else { continue }
             let directory = (MDItemCopyAttribute(item, kMDItemContentType) as? String) == "public.folder"
             results.append(LauncherEntry(id: "file:" + path, title: url.lastPathComponent,
                 subtitle: url.deletingLastPathComponent().path, symbol: directory ? "folder" : "doc", action: .file(url)))

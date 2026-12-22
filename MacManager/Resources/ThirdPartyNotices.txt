@@ -1037,3 +1037,7 @@ through its existing encrypted clipboard flow.
 
 Executable identity decision adapted from Scroll Reverser commit 1ddb2f52e85ded8f994bca7cd95979c86586a55b.
 Copyright 2011 Nicholas Moore. Apache License 2.0 (full text above).
+
+Upstream-inspired improvements (2026-12-22):
+- exelban/stats (MIT, Copyright (c) 2019 Serhiy Mytrovtsiy): Mach host port caching in MMHardware.c (ef3146cfcc), IOKit/CF/HID audit in MMInput.c (d85c26351c), PD0R DC In Rail Power key and fastestFanRPM aggregation (69dd02d581, 8dacd769b2).
+- abue-ammar/tinycast (AGPL-3.0-or-later, used under version 3, Copyright (C) 2026 Abue Ammar): bare c/f temperatures and ordinal degree symbol (ea30b30980), level search field editor centering (ef203b8b10), clipboard target-app guard (00839fca5e), Quick Look policy and private temp-file controller (8ecfcffecd, d24fbaf0a3), stale file-result clearing (11f1a1df55), 6-digit hex colors without '#' (9b36e135d2), and macOS 26, 27.0-27.2 and 27.3+ permission naming (3454879b42).

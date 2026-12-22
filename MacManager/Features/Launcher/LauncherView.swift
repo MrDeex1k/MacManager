@@ -79,7 +79,7 @@ struct LauncherView: View {
                             .foregroundStyle(.secondary)
                     } else if controller.options.filesEnabled {
                         Picker(controller.strings("launcher.files.filter"), selection: Binding(
-                            get: { controller.fileFilter }, set: { controller.fileFilter = $0; controller.refreshResults() })) {
+                            get: { controller.fileFilter }, set: { controller.setFileFilter($0) })) {
                             ForEach(LauncherFileFilter.allCases, id: \.self) {
                                 Text(controller.strings("launcher.files." + $0.rawValue)).tag($0)
                             }
@@ -110,7 +110,7 @@ struct LauncherView: View {
         }
         .onChange(of: controller.focusControlsRequest) { _, _ in modeFocused = true }
         .onChange(of: controller.clipboard?.revision) { _, _ in
-            if controller.clipboardMode { controller.refreshResults() }
+            controller.clipboardContentsChanged()
         }
         .onChange(of: controller.clipboard?.suspended) { _, suspended in
             if suspended == true { controller.hide(restoreFocus: false) }
@@ -119,7 +119,7 @@ struct LauncherView: View {
     }
     @ViewBuilder private func icon(_ entry: LauncherEntry) -> some View {
         if case .clipboard(let id) = entry.action, let service = controller.clipboard {
-            ClipboardThumbnailView(service: service, id: id, kind: entry.symbol == "photo" ? .image : .text)
+            ClipboardThumbnailView(service: service, id: id, kind: entry.symbol == "photo" ? .image : .text, text: entry.title)
         } else if case .application(let url) = entry.action {
             Image(nsImage: controller.applicationIcon(at: url)).resizable().scaledToFit()
         } else {
@@ -138,9 +138,17 @@ private struct LauncherRowActions: ViewModifier {
                 controller.openCustomization(entry)
             }
         } else if case .file(let url) = entry.action {
-            content.accessibilityAction(named: Text(controller.strings("launcher.reveal"))) {
-                NSWorkspace.shared.activateFileViewerSelecting([url])
-                controller.hide(restoreFocus: false)
+            content
+                .accessibilityAction(named: Text(controller.strings("launcher.quickLook"))) {
+                    controller.previewEntry(entry)
+                }
+                .accessibilityAction(named: Text(controller.strings("launcher.reveal"))) {
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                    controller.hide(restoreFocus: false)
+                }
+        } else if case .clipboard = entry.action, controller.canQuickLook(entry) {
+            content.accessibilityAction(named: Text(controller.strings("launcher.quickLook"))) {
+                controller.previewEntry(entry)
             }
         } else { content }
     }
@@ -159,7 +167,7 @@ private struct LauncherRowMenu: NSViewRepresentable {
     @MainActor final class MenuView: NSView {
         weak var controller: LauncherController?
         var entry: LauncherEntry?
-        private var action: (() -> Void)?
+        private var actions: [() -> Void] = []
         private weak var menuMonitor: LauncherRowMenuMonitor?
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
         override func viewDidMoveToWindow() {
@@ -172,7 +180,7 @@ private struct LauncherRowMenu: NSViewRepresentable {
                       controller.visible, controller.model.resultsAreCurrent else { return false }
                 let isFile: Bool
                 if case .file = entry.action { isFile = true } else { isFile = false }
-                guard controller.canCustomize(entry) || isFile else { return false }
+                guard controller.canCustomize(entry) || isFile || controller.canQuickLook(entry) else { return false }
                 self.rightMouseDown(with: event)
                 return true
             }
@@ -184,26 +192,43 @@ private struct LauncherRowMenu: NSViewRepresentable {
         override func rightMouseDown(with event: NSEvent) {
             guard let controller, let entry, controller.model.resultsAreCurrent else { return }
             let menu = NSMenu()
-            let title: String
+            actions = []
+            func addItem(_ title: String, _ handler: @escaping () -> Void) {
+                let item = NSMenuItem(title: title, action: #selector(performAction(_:)), keyEquivalent: "")
+                item.target = self
+                item.tag = actions.count
+                actions.append(handler)
+                menu.addItem(item)
+            }
             if controller.canCustomize(entry) {
-                title = controller.strings("launcher.customize")
-                action = { [weak controller] in controller?.openCustomization(entry) }
+                addItem(controller.strings("launcher.customize")) { [weak controller] in
+                    controller?.openCustomization(entry)
+                }
             } else if case .file(let url) = entry.action {
-                title = controller.strings("launcher.reveal")
-                action = { [weak controller] in
+                if controller.canQuickLook(entry) {
+                    addItem(controller.strings("launcher.quickLook")) { [weak controller] in
+                        controller?.previewEntry(entry)
+                    }
+                }
+                addItem(controller.strings("launcher.reveal")) { [weak controller] in
                     NSWorkspace.shared.activateFileViewerSelecting([url])
                     controller?.hide(restoreFocus: false)
                 }
-            } else { return }
-            let item = NSMenuItem(title: title, action: #selector(performAction), keyEquivalent: "")
-            item.target = self
-            menu.addItem(item)
+            } else if controller.canQuickLook(entry) {
+                addItem(controller.strings("launcher.quickLook")) { [weak controller] in
+                    controller?.previewEntry(entry)
+                }
+            }
+            guard !actions.isEmpty else { return }
             let presentation = controller.beginRowMenu()
             // popUpContextMenu returns after cancellation or the selected action has finished.
             NSMenu.popUpContextMenu(menu, with: event, for: self)
-            action = nil
+            actions = []
             controller.endRowMenu(presentation)
         }
-        @objc private func performAction() { action?() }
+        @objc private func performAction(_ sender: NSMenuItem) {
+            guard sender.tag >= 0 && sender.tag < actions.count else { return }
+            actions[sender.tag]()
+        }
     }
 }

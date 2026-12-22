@@ -186,3 +186,24 @@ import Testing
     let previous = try #require(CalcEngine.evaluate("February 29 2024", now: nearPrevious, calendar: calendar))
     #expect(CalcEngine.evaluate("February 29", now: nearPrevious, calendar: calendar)?.payload == previous.payload)
 }
+
+@Test func calculatorConvertsBareCelsiusFahrenheitAndOrdinalDegreeSign() {
+    for (query, expected) in [
+        ("20c", "68 °F"),
+        ("20 c", "68 °F"),
+        ("20ºc", "68 °F"),
+        ("20°c", "68 °F"),
+        ("72f", "22.22222222 °C"),
+        ("72 f", "22.22222222 °C"),
+        ("72ºf", "22.22222222 °C"),
+        ("72°f", "22.22222222 °C"),
+        ("100 c to f", "212 °F"),
+        ("32ºf to ºc", "0 °C")
+    ] {
+        #expect(LocalCalculator.result(query, language: "en")?.action == .copy(expected), "Query: \(query)")
+    }
+    // `5 k` (with space) is excluded from bare Kelvin conversion so it stays an app search;
+    // `5k` (attached) is parsed as the numeric suffix 5,000 by the tokenizer.
+    #expect(LocalCalculator.result("5 k", language: "en") == nil)
+    #expect(LocalCalculator.result("5k", language: "en")?.action == .copy("5000"))
+}

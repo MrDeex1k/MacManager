@@ -72,8 +72,8 @@ private final class SMCStub: SMCReading {
     #expect(reader.state.withLock { $0.opens } == 0)
     let result = await sampler.sample(catalog: catalog,
         request: .init(kinds: [.power], cpuTemperature: false, gpuTemperature: false, fans: true))
-    #expect(result.fans == .passive && result.powerWatts == 50)
-    reader.state.withLock { #expect($0.keys == [0x50535452, 0x464e756d]) } // PSTR, FNum.
+    #expect(result.fans == .passive && result.powerWatts == 50 && result.dcInPowerWatts == 50)
+    reader.state.withLock { #expect($0.keys == [0x50535452, 0x50443052, 0x464e756d]) } // PSTR, PD0R, FNum.
     await sampler.reset()
 }
 
@@ -142,16 +142,16 @@ private final class SMCStub: SMCReading {
     let reader = SMCStub(), sampler = HardwareSensorSampler(reader: reader)
     let catalog = SensorCatalog(processor: "Apple M4 Pro")
     let request = MetricSamplingRequest(kinds: [.power], cpuTemperature: true, gpuTemperature: true, fans: true)
-    let failing: Set<UInt32> = [0x54434d62, 0x464e756d, 0x50535452] // TCMb, FNum, PSTR.
+    let failing: Set<UInt32> = [0x54434d62, 0x464e756d, 0x50535452, 0x50443052] // TCMb, FNum, PSTR, PD0R.
     reader.state.withLock { $0.transient = failing }
     let failed = await sampler.sample(catalog: catalog, request: request)
-    #expect(failed.cpuTemperature == nil && failed.fans == .unavailable && failed.powerWatts == nil)
+    #expect(failed.cpuTemperature == nil && failed.fans == .unavailable && failed.powerWatts == nil && failed.dcInPowerWatts == nil)
     let metadataReads = reader.state.withLock { state in
         state.transient.removeAll()
         return state.metadataReads
     }
     let recovered = await sampler.sample(catalog: catalog, request: request)
-    #expect(recovered.cpuTemperature == 50 && recovered.fans == .passive && recovered.powerWatts == 50)
+    #expect(recovered.cpuTemperature == 50 && recovered.fans == .passive && recovered.powerWatts == 50 && recovered.dcInPowerWatts == 50)
     #expect(reader.state.withLock { $0.metadataReads } == metadataReads + failing.count)
     await sampler.reset()
 }
@@ -184,4 +184,34 @@ private final class SMCStub: SMCReading {
     _ = await sampler.sample(catalog: second, request: request)
     #expect(reader.state.withLock { $0.metadataReads } == count * 2)
     await sampler.reset()
+}
+
+@Test func fastestFanRPMHandlesMultiFanIdleAndStaleSnapshots() {
+    let multiFan = HardwareSensorSnapshot(
+        uptime: 1,
+        fans: .fans(2),
+        readings: [
+            .init(sensor: .init(key: "F0Ac", kind: .fan), rawValue: 1850),
+            .init(sensor: .init(key: "F1Ac", kind: .fan), rawValue: 2400),
+            .init(sensor: .init(key: "F2Ac", kind: .fan), rawValue: 9000) // outside active fan count
+        ]
+    )
+    #expect(multiFan.fastestFanRPM == 2400)
+    #expect(multiFan.stale().fastestFanRPM == nil)
+
+    let idleFans = HardwareSensorSnapshot(
+        uptime: 2,
+        fans: .fans(2),
+        readings: [
+            .init(sensor: .init(key: "F0Ac", kind: .fan), rawValue: 0),
+            .init(sensor: .init(key: "F1Ac", kind: .fan), rawValue: 0)
+        ]
+    )
+    #expect(idleFans.fastestFanRPM == 0)
+
+    let passive = HardwareSensorSnapshot(uptime: 3, fans: .passive, readings: [])
+    #expect(passive.fastestFanRPM == nil)
+
+    let unavailable = HardwareSensorSnapshot(uptime: 4, fans: .unavailable, readings: [])
+    #expect(unavailable.fastestFanRPM == nil)
 }

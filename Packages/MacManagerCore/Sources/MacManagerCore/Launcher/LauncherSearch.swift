@@ -257,6 +257,10 @@ public final class LauncherSearchModel {
         selectedID = results[min(max(index + delta, 0), results.count - 1)].id
     }
 
+    public func clearResults() {
+        cancelSearch(clear: true)
+    }
+
     private func cancelSearch(clear: Bool) {
         searchGeneration += 1
         searchTask?.cancel(); searchTask = nil

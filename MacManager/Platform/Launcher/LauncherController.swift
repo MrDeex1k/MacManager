@@ -26,6 +26,7 @@ final class LauncherController: ApplicationLifecycleParticipant {
     @ObservationIgnored private let calculator = LocalCalculatorWorker()
     @ObservationIgnored private let files = LauncherFileSearch()
     @ObservationIgnored private let applicationIcons = LauncherIconCache()
+    @ObservationIgnored let quickLook = LauncherQuickLookController()
     var catalogRefreshSeconds: Double = 60 { didSet { model.catalogRefreshSeconds = catalogRefreshSeconds } }
     @ObservationIgnored private var shortcutCleanup: Task<Void, Never>?
 
@@ -69,6 +70,8 @@ final class LauncherController: ApplicationLifecycleParticipant {
     /// cancels its work before a later wake or unlock can accept another action.
     func start() {
         guard !running else { return }; running = true
+        // A crash can leave a decrypted clipboard preview behind.
+        LauncherQuickLookTempStore.removeAbandonedDirectories()
         model.onCatalogLoaded = { [weak self] entries in self?.reconcileCatalogApplications(entries) }
         hotKey.onPress = { [weak self] in self?.toggle() }
         if usesRealShortcut { shortcutFailed = !hotKey.register(preferences.launcherShortcut) }
@@ -113,7 +116,7 @@ final class LauncherController: ApplicationLifecycleParticipant {
         observers.append((.default, screenToken))
     }
     func stop() {
-        running = false; hide(restoreFocus: false); hotKey.stop()
+        running = false; hide(restoreFocus: false); quickLook.shutdown(); hotKey.stop()
         presentationID = UUID(); executing = false
         model.cancel(); shortcutCleanup?.cancel(); shortcutCleanup = nil
         applicationIcons.clear()
@@ -133,13 +136,39 @@ final class LauncherController: ApplicationLifecycleParticipant {
         return success
     }
     func toggle() { visible ? hide() : show() }
+    /// Returns true only when `application` is a live process other than self and self is currently frontmost.
+    static func shouldActivateTarget(
+        _ application: NSRunningApplication?,
+        selfPID: pid_t,
+        frontmostPID: pid_t?
+    ) -> Bool {
+        guard let application,
+              !application.isTerminated,
+              application.processIdentifier != selfPID,
+              frontmostPID == selfPID else { return false }
+        return true
+    }
+
+    static func capturableTarget(
+        _ application: NSRunningApplication?,
+        selfPID: pid_t
+    ) -> NSRunningApplication? {
+        guard let application,
+              !application.isTerminated,
+              application.processIdentifier != selfPID else { return nil }
+        return application
+    }
+
     /// Brings the existing panel forward or starts a new presentation with a fresh action state.
     func show() {
         guard running, !suspended, let display = targetDisplay(preferredID: visible ? displayID : nil) else { return }
         if visible { panel?.makeKeyAndOrderFront(nil); return }
         reconcileApplicationShortcuts()
         applicationIcons.refreshIfNeeded(after: catalogRefreshSeconds)
-        previousApplication = NSWorkspace.shared.frontmostApplication
+        previousApplication = Self.capturableTarget(
+            NSWorkspace.shared.frontmostApplication,
+            selfPID: ProcessInfo.processInfo.processIdentifier
+        )
         actionTask?.cancel(); actionTask = nil
         actionFailed = false; executing = false; presentationID = UUID()
         model.preferences = preferences.launcher
@@ -147,8 +176,17 @@ final class LauncherController: ApplicationLifecycleParticipant {
                    language: preferences.language.resolvedCode(), commands: [])
         let panel = self.panel ?? LauncherPanel()
         self.panel = panel
+        panel.quickLookController = quickLook
+        quickLook.onClose = { [weak self] in
+            guard let self, self.visible, let panel = self.panel else { return }
+            // Quick Look fades out while still key, so take key back explicitly.
+            panel.makeKey()
+            self.restoreSearchFocus(after: self.presentationID)
+        }
+        quickLook.onKeyLost = { [weak self] in self?.hide(restoreFocus: false) }
         panel.onEscape = { [weak self] in
             guard let self else { return }
+            if self.quickLook.isOpen { self.quickLook.close(restoreFocus: true); return }
             if self.model.query.isEmpty { self.hide() } else { self.model.search("") }
         }
         panel.navigationEnabled = { [weak self] in self?.customizationEntry == nil && self?.rowMenuOpen == false }
@@ -156,7 +194,12 @@ final class LauncherController: ApplicationLifecycleParticipant {
         panel.onFocusControls = { [weak self] in self?.focusControlsRequest += 1 }
         panel.onArrow = { [weak self] in self?.model.moveSelection($0) }
         panel.onSubmit = { [weak self] in self?.performSelected() }
-        panel.onResign = { [weak self] in if self?.customizationEntry == nil && self?.rowMenuOpen == false { self?.hide(restoreFocus: false) } }
+        panel.onQuickLook = { [weak self] in self?.toggleQuickLookSelected() }
+        panel.onResign = { [weak self] in
+            guard let self else { return }
+            guard self.customizationEntry == nil, !self.rowMenuOpen else { return }
+            if self.quickLook.isOpen { self.quickLook.noteKeyLost() } else { self.hide(restoreFocus: false) }
+        }
         let root = AnyView(LauncherView(controller: self)
             .environment(\.locale, preferences.locale).preferredColorScheme(.dark).tint(AppTheme.accent))
         let hosting = self.hosting ?? NSHostingView(rootView: root)
@@ -178,7 +221,8 @@ final class LauncherController: ApplicationLifecycleParticipant {
     func endRowMenu(_ token: UUID) {
         guard token == presentationID else { return }
         rowMenuOpen = false
-        if customizationEntry == nil, panel?.isKeyWindow != true {
+        // A file preview chosen from this menu already holds key.
+        if customizationEntry == nil, !quickLook.isOpen, panel?.isKeyWindow != true {
             hide(restoreFocus: false)
             return
         }
@@ -200,6 +244,7 @@ final class LauncherController: ApplicationLifecycleParticipant {
     }
 
     func toggleMode(clipboard: Bool? = nil) {
+        quickLook.close()
         clipboardSearch.reset()
         clipboardMode = clipboard ?? !clipboardMode
         model.onlyAdditionalResults = clipboardMode
@@ -210,9 +255,45 @@ final class LauncherController: ApplicationLifecycleParticipant {
         model.preferences = preferences.launcher
         model.search(model.query)
     }
-    func updateOptions(_ value: LauncherPreferences) {
-        preferences.launcher = value
+    func clipboardContentsChanged() {
+        quickLook.closeIfClipboardEntryIsGone(in: clipboard)
+        if clipboardMode { refreshResults() }
+    }
+    func setFileFilter(_ filter: LauncherFileFilter) {
+        guard fileFilter != filter else { return }
+        fileFilter = filter
+        quickLook.close()
+        model.clearResults()
         refreshResults()
+    }
+    func updateOptions(_ value: LauncherPreferences) {
+        let fileScopeChanged = preferences.launcher.filesEnabled != value.filesEnabled
+            || preferences.launcher.folders != value.folders
+        preferences.launcher = value
+        if fileScopeChanged {
+            quickLook.close()
+            model.clearResults()
+        }
+        refreshResults()
+    }
+    func canQuickLook(_ entry: LauncherEntry) -> Bool {
+        LauncherQuickLookPolicy.canPreview(
+            entry,
+            filesEnabled: preferences.launcher.filesEnabled,
+            folders: preferences.launcher.folders,
+            clipboardSuspended: clipboard?.suspended ?? true,
+            clipboardEntryDamaged: { [weak self] id in
+                self?.clipboard?.entries.first(where: { $0.id == id })?.damaged ?? true
+            }
+        )
+    }
+    func toggleQuickLookSelected() {
+        guard visible, showsResults, let entry = model.selected else { return }
+        quickLook.toggle(entry: entry, options: preferences.launcher, clipboard: clipboard)
+    }
+    func previewEntry(_ entry: LauncherEntry) {
+        guard visible else { return }
+        quickLook.toggle(entry: entry, options: preferences.launcher, clipboard: clipboard)
     }
     func canCustomize(_ entry: LauncherEntry) -> Bool {
         switch entry.action { case .application, .section, .systemSettings: true; default: false }
@@ -364,6 +445,7 @@ final class LauncherController: ApplicationLifecycleParticipant {
     /// Cancels action work even when a shortcut queued it with the panel hidden.
     /// If the panel was visible, clears its private view and optionally restores focus.
     func hide(restoreFocus: Bool = true) {
+        quickLook.close()
         clipboardSearch.reset()
         // Item shortcuts can enqueue actions while the panel is already hidden.
         actionTask?.cancel(); actionTask = nil
@@ -375,9 +457,10 @@ final class LauncherController: ApplicationLifecycleParticipant {
         // Reuse the host, but release the private mode's SwiftUI subtree immediately.
         if clipboardMode { hosting?.rootView = AnyView(Color.clear) }
         model.cancel(); model.onlyAdditionalResults = false; clipboardMode = false; customizationEntry = nil; actionFailed = false
-        if restoreFocus, let previousApplication, !previousApplication.isTerminated,
-           NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier {
-            previousApplication.activate()
+        let selfPID = ProcessInfo.processInfo.processIdentifier
+        let frontmostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        if restoreFocus, Self.shouldActivateTarget(previousApplication, selfPID: selfPID, frontmostPID: frontmostPID) {
+            previousApplication?.activate()
         }
         previousApplication = nil
     }

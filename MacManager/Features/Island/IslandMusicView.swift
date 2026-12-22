@@ -10,6 +10,10 @@ struct IslandMusicView: View {
     private var bundleID: String { source.bundleID }
     private func identifier(_ key: String) -> String { source.identifier(key) }
     private var snapshot: MusicSnapshot { service.snapshot }
+    private var statusText: String {
+        let key = "\(prefix).status.\(snapshot.availability.rawValue)"
+        return source == .podcast ? strings.namingAppControl(key) : strings(key)
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 14) {
@@ -24,8 +28,8 @@ struct IslandMusicView: View {
                         }
                         if !snapshot.album.isEmpty { Text(snapshot.album).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                     } else {
-                        Text(strings("\(prefix).status.\(snapshot.availability.rawValue)"))
-                            .font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                        Text(statusText)
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(4)
                             .accessibilityIdentifier(prefix + ".status")
                     }
                     if service.commandFailed {

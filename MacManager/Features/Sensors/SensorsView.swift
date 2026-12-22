@@ -46,6 +46,15 @@ struct SensorsView: View {
             } else if sensors.availableGPUCount < sensors.catalog.gpuKeys.count {
                 Text(strings("sensors.partial")).foregroundStyle(.secondary)
             }
+            if !sensors.isStale, let dcInPower = sensors.dcInPowerWatts {
+                HStack {
+                    Label(strings("sensors.power.dcIn"), systemImage: "bolt")
+                    Spacer()
+                    Text(dcInPower.formatted(.number.precision(.fractionLength(1)).locale(state.preferences.locale)) + " W")
+                        .font(.title3.monospacedDigit())
+                        .accessibilityIdentifier("sensors.power.dcIn")
+                }
+            }
             Divider()
             Text(strings("sensors.fans")).font(.title2.weight(.semibold))
             if sensors.isStale {

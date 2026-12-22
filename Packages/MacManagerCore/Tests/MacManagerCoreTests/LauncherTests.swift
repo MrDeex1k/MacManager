@@ -434,3 +434,112 @@ private func launcherEntry(_ id: String, _ title: String, alternate: [String] = 
     let ranked = LauncherFileSearch.rankedIndices(of: names, query: "tax 2024").map { names[$0] }
     #expect(ranked == ["tax 2024.txt", "2024 tax report.txt"])
 }
+
+@Test func launcherQuickLookPolicyEnforcesScopeExistenceAndClipboardState() throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent("LauncherQLPolicy-\(UUID())")
+    try fm.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: root) }
+    let existing = root.appendingPathComponent("note.txt")
+    try Data("hello".utf8).write(to: existing)
+    let missing = root.appendingPathComponent("gone.txt")
+    let outside = fm.temporaryDirectory.appendingPathComponent("outside-\(UUID()).txt")
+    try Data("secret".utf8).write(to: outside)
+    defer { try? fm.removeItem(at: outside) }
+
+    let fileEntry = LauncherEntry(id: "file:note", title: "note.txt", action: .file(existing))
+    let missingEntry = LauncherEntry(id: "file:gone", title: "gone.txt", action: .file(missing))
+    let outsideEntry = LauncherEntry(id: "file:out", title: "outside.txt", action: .file(outside))
+    let clipID = UUID()
+    let clipEntry = LauncherEntry(id: "clip:1", title: "Clip", action: .clipboard(clipID))
+    let appEntry = LauncherEntry(id: "app:1", title: "App", action: .application(existing))
+    let copyEntry = LauncherEntry(id: "copy:1", title: "42", action: .copy("42"))
+    let sectionEntry = LauncherEntry(id: "sec:1", title: "Overview", action: .section("overview"))
+
+    #expect(LauncherQuickLookPolicy.canPreview(fileEntry, filesEnabled: true, folders: [root], clipboardSuspended: false))
+    #expect(!LauncherQuickLookPolicy.canPreview(fileEntry, filesEnabled: false, folders: [root], clipboardSuspended: false))
+    #expect(!LauncherQuickLookPolicy.canPreview(missingEntry, filesEnabled: true, folders: [root], clipboardSuspended: false))
+    #expect(!LauncherQuickLookPolicy.canPreview(outsideEntry, filesEnabled: true, folders: [root], clipboardSuspended: false))
+
+    #expect(LauncherQuickLookPolicy.canPreview(clipEntry, filesEnabled: false, folders: [], clipboardSuspended: false, clipboardEntryDamaged: { _ in false }))
+    #expect(!LauncherQuickLookPolicy.canPreview(clipEntry, filesEnabled: false, folders: [], clipboardSuspended: true, clipboardEntryDamaged: { _ in false }))
+    #expect(!LauncherQuickLookPolicy.canPreview(clipEntry, filesEnabled: false, folders: [], clipboardSuspended: false, clipboardEntryDamaged: { $0 == clipID }))
+
+    #expect(!LauncherQuickLookPolicy.canPreview(appEntry, filesEnabled: true, folders: [root], clipboardSuspended: false))
+    #expect(!LauncherQuickLookPolicy.canPreview(copyEntry, filesEnabled: true, folders: [root], clipboardSuspended: false))
+    #expect(!LauncherQuickLookPolicy.canPreview(sectionEntry, filesEnabled: true, folders: [root], clipboardSuspended: false))
+}
+
+@Test func launcherQuickLookTempStoreUsesPrivatePermissionsAndDeletesImmediately() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("LauncherQLTemp-\(UUID())")
+    let store = LauncherQuickLookTempStore(directory: dir)
+    defer { store.cleanupAll() }
+
+    let first = try store.writePreview(data: Data("secret-one".utf8), fileExtension: "txt")
+    #expect(FileManager.default.fileExists(atPath: first.path))
+    let dirPerms = (try FileManager.default.attributesOfItem(atPath: dir.path)[.posixPermissions] as? NSNumber)?.intValue
+    let filePerms = (try FileManager.default.attributesOfItem(atPath: first.path)[.posixPermissions] as? NSNumber)?.intValue
+    #expect(dirPerms == 0o700)
+    #expect(filePerms == 0o600)
+
+    let second = try store.writePreview(data: Data("secret-two".utf8), fileExtension: "png")
+    #expect(!FileManager.default.fileExists(atPath: first.path))
+    #expect(FileManager.default.fileExists(atPath: second.path))
+    #expect(store.currentURL == second)
+
+    store.clearCurrent()
+    #expect(store.currentURL == nil)
+    #expect(!FileManager.default.fileExists(atPath: second.path))
+}
+
+@MainActor @Test func launcherClearResultsImmediatelyDropsStaleEntries() async {
+    let model = LauncherSearchModel()
+    let entry = LauncherEntry(id: "file:stale", title: "stale.txt", action: .file(URL(fileURLWithPath: "/tmp/stale.txt")))
+    model.load(providers: [], language: "en", commands: [entry])
+    #expect(await waitUntil { model.resultsAreCurrent && model.results == [entry] })
+    model.clearResults()
+    #expect(model.results.isEmpty && model.selectedID == nil && !model.resultsAreCurrent)
+    model.cancel()
+}
+
+@Test func launcherQuickLookRemovesOnlyAbandonedPreviewDirectories() throws {
+    let fm = FileManager.default
+    let parent = fm.temporaryDirectory.appendingPathComponent("LauncherQLStale-\(UUID())")
+    try fm.createDirectory(at: parent, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: parent) }
+    for name in ["MacManagerQuickLook-101", "MacManagerQuickLook-202", "MacManagerQuickLook-notes", "Other-101"] {
+        let directory = parent.appendingPathComponent(name)
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data("secret".utf8).write(to: directory.appendingPathComponent("clip.txt"))
+    }
+    LauncherQuickLookTempStore.removeAbandonedDirectories(in: parent, isRunning: { $0 == 202 })
+    #expect(try Set(fm.contentsOfDirectory(atPath: parent.path))
+        == ["MacManagerQuickLook-202", "MacManagerQuickLook-notes", "Other-101"])
+}
+
+@Test func launcherQuickLookTempStoreNeverFollowsLinks() throws {
+    let fm = FileManager.default
+    let parent = fm.temporaryDirectory.appendingPathComponent("LauncherQLLinks-\(UUID())")
+    let target = parent.appendingPathComponent("target")
+    try fm.createDirectory(at: target, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: parent) }
+    let kept = target.appendingPathComponent("kept.txt")
+    try Data("kept".utf8).write(to: kept)
+
+    let linked = parent.appendingPathComponent("linked")
+    try fm.createSymbolicLink(at: linked, withDestinationURL: target)
+    LauncherQuickLookTempStore(directory: linked).cleanupAll()
+    #expect(try Data(contentsOf: kept) == Data("kept".utf8))
+
+    try? fm.removeItem(at: linked)
+    try fm.createSymbolicLink(at: linked, withDestinationURL: target)
+    let store = LauncherQuickLookTempStore(directory: linked)
+    let preview = try store.writePreview(data: Data("clip".utf8), fileExtension: "txt")
+    #expect(fm.fileExists(atPath: preview.path))
+    #expect(try fm.contentsOfDirectory(atPath: target.path) == ["kept.txt"])
+
+    try fm.createSymbolicLink(at: linked.appendingPathComponent("link.txt"), withDestinationURL: kept)
+    store.cleanupAll()
+    #expect(!fm.fileExists(atPath: linked.path))
+    #expect(try Data(contentsOf: kept) == Data("kept".utf8))
+}

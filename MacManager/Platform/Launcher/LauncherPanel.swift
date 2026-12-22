@@ -1,4 +1,5 @@
 import AppKit
+import QuickLookUI
 
 // Adapted from Tinycast PalettePanel, Copyright (C) 2026 Abue Ammar.
 // AGPL-3.0-or-later; used under AGPL-3.0. Source: c5cff8cbb9b7e12ac75c058da9573045c76029b7.
@@ -11,7 +12,9 @@ import AppKit
     var onEscape: (() -> Void)?
     var onArrow: ((Int) -> Void)?
     var onSubmit: (() -> Void)?
+    var onQuickLook: (() -> Void)?
     var onResign: (() -> Void)?
+    weak var quickLookController: LauncherQuickLookController?
     init() {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         identifier = .init("launcher.panel"); title = "Mac Manager Launcher"
@@ -47,16 +50,34 @@ import AppKit
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
     override func resignKey() { super.resignKey(); onResign?() }
+    nonisolated override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
+        MainActor.assumeIsolated { quickLookController?.acceptsControl == true }
+    }
+    nonisolated override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        guard let panel else { return }
+        MainActor.assumeIsolated { quickLookController?.beginControl(for: panel) }
+    }
+    nonisolated override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        guard let panel else { return }
+        MainActor.assumeIsolated { quickLookController?.endControl(for: panel) }
+    }
     override func sendEvent(_ event: NSEvent) {
         let composing = (firstResponder as? NSTextView)?.hasMarkedText() == true
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if event.type == .keyDown, !composing, navigationEnabled?() != false,
+           event.keyCode == 16, modifiers == .command,
+           let field = searchField, field.currentEditor() === firstResponder {
+            if !event.isARepeat { onQuickLook?() }
+            return
+        }
         if event.type == .keyDown, !composing, navigationEnabled?() != false,
            event.keyCode == 48,
-           event.modifierFlags.intersection([.command, .control, .option, .shift]) == .shift,
+           modifiers == .shift,
            let field = searchField, field.currentEditor() === firstResponder {
             onFocusControls?(); return
         }
         if event.type == .keyDown, !composing, navigationEnabled?() != false,
-           event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
+           modifiers.isEmpty {
             if event.keyCode == 53 { onEscape?(); return }
             // Only the search editor owns result navigation. Native controls keep
             // Return, arrows and Tab when focus has moved out of the search field.

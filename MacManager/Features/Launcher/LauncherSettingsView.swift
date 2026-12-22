@@ -57,7 +57,7 @@ struct LauncherSettingsView: View {
                 }
             }
             Text(state.strings("launcher.calculator.note")).font(.caption).foregroundStyle(.secondary)
-            Text(state.strings("launcher.shortcut.note")).font(.callout).foregroundStyle(.secondary)
+            Text(state.strings.namingAppControl("launcher.shortcut.note")).font(.callout).foregroundStyle(.secondary)
             if state.launcher.shortcutFailed {
                 Label(state.strings("launcher.conflict"), systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                 Button(state.strings("launcher.retry")) { state.launcher.updateShortcut(draft) }

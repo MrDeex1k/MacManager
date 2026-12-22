@@ -80,13 +80,23 @@ final class SystemTests: AppUITestSupport {
         capture("Independent scroll axes PL", app: app)
     }
 
+    /// The name differs between macOS releases, so spell out what each one shows.
+    private var appControlPermissionName: String {
+        let version = ProcessInfo.processInfo.operatingSystemVersion
+        switch (version.majorVersion, version.minorVersion) {
+        case (...26, _): return "Accessibility"
+        case (27, ...2): return "Device Control and Data Access"
+        default: return "System & App Protection Override"
+        }
+    }
+
     @MainActor
     func testScrollPermissionDenialAndPreferencePersistence() throws {
         var app = launch(reset: true)
         element("navigation.scroll", in: app).click()
         XCTAssertEqual(app.staticTexts["scroll.status"].value as? String, "Off")
         element("scroll.enabled", in: app).click()
-        XCTAssertEqual(app.staticTexts["scroll.status"].value as? String, "Inactive · Accessibility access required")
+        XCTAssertEqual(app.staticTexts["scroll.status"].value as? String, "Inactive · “\(appControlPermissionName)” access required")
         XCTAssertTrue(app.buttons["scroll.permission"].exists)
         capture("Scroll permission EN", app: app)
         app.typeKey("1", modifierFlags: .command)
@@ -94,7 +104,7 @@ final class SystemTests: AppUITestSupport {
         app.terminate()
         app = launch(reset: false)
         element("navigation.scroll", in: app).click()
-        XCTAssertEqual(app.staticTexts["scroll.status"].value as? String, "Inactive · Accessibility access required")
+        XCTAssertEqual(app.staticTexts["scroll.status"].value as? String, "Inactive · “\(appControlPermissionName)” access required")
         element("scroll.enabled", in: app).click()
         XCTAssertEqual(app.staticTexts["scroll.status"].value as? String, "Off")
         app.terminate()
