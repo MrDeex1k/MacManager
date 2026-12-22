@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import MacManagerCore
 import Testing
 
@@ -13,8 +13,8 @@ import Testing
     func setAxes(_ axes: ScrollAxes) {}
 }
 
-@MainActor private func executableTestSession() -> SystemSessionMonitor {
-    let session = SystemSessionMonitor(initialState: .init(), workspaceCenter: NotificationCenter(),
+@MainActor private func executableTestSession(workspace: NotificationCenter = NotificationCenter()) -> SystemSessionMonitor {
+    let session = SystemSessionMonitor(initialState: .init(), workspaceCenter: workspace,
                                        distributedCenter: NotificationCenter(), center: NotificationCenter())
     session.start()
     return session
@@ -122,6 +122,57 @@ import Testing
         watcher.invalidate(); service.retry(); service.refresh()
         #expect(launches == 1 && watcher.validations == 1 && service.status == .executableReplaced)
         controller.stop(); session.stop()
+    }
+
+    /// The launch result arrives while suspended or after the wake that follows.
+    @MainActor @Test(arguments: [(true, true), (true, false), (false, true)])
+    func launchResultSurvivesSuspension(launched: Bool, wakesBeforeResult: Bool) async {
+        let workspace = NotificationCenter()
+        let session = executableTestSession(workspace: workspace)
+        let watcher = FixtureExecutableWatcher(), service = ScrollService(enabled: true, driver: ExecutableTestDriver())
+        watcher.validationResult = true
+        var pending: CheckedContinuation<Bool, Never>?
+        var started: CheckedContinuation<Void, Never>?
+        var launches = 0, terminations = 0
+        let controller = ScrollController(service: service, diagnostics: DiagnosticsStore(), watcher: watcher,
+            session: session, launch: { _ in
+                launches += 1
+                return await withCheckedContinuation { pending = $0; started?.resume() }
+            }, terminate: { terminations += 1 })
+        controller.start()
+        await withCheckedContinuation { started = $0; watcher.invalidate() }
+        workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
+        if wakesBeforeResult { workspace.post(name: NSWorkspace.didWakeNotification, object: nil) }
+        pending?.resume(returning: launched)
+        for _ in 0..<10 { await Task.yield() }
+        #expect(terminations == (launched && wakesBeforeResult ? 1 : 0))
+        for _ in 0..<2 {
+            workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
+            workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
+            for _ in 0..<10 { await Task.yield() }
+        }
+        #expect(launches == 1 && terminations == (launched ? 1 : 0))
+        controller.stop(); session.stop()
+    }
+
+    @MainActor @Test func stopRejectsLateLaunchResult() async {
+        let session = executableTestSession()
+        let watcher = FixtureExecutableWatcher(), service = ScrollService(enabled: true, driver: ExecutableTestDriver())
+        watcher.validationResult = true
+        var pending: CheckedContinuation<Bool, Never>?
+        var started: CheckedContinuation<Void, Never>?
+        var terminations = 0
+        let controller = ScrollController(service: service, diagnostics: DiagnosticsStore(), watcher: watcher,
+            session: session, launch: { _ in
+                await withCheckedContinuation { pending = $0; started?.resume() }
+            }, terminate: { terminations += 1 })
+        controller.start()
+        await withCheckedContinuation { started = $0; watcher.invalidate() }
+        controller.stop()
+        pending?.resume(returning: true)
+        for _ in 0..<10 { await Task.yield() }
+        #expect(terminations == 0)
+        session.stop()
     }
 
     @MainActor @Test func stopRejectsLateValidationResult() async {

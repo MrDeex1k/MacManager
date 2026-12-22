@@ -88,7 +88,9 @@ final class ScrollTapWorker: @unchecked Sendable {
     private let sourceResolver = ScrollSourceResolver()
     private var recovery = ScrollTapRecovery()
     private var axes = ScrollAxes()
-    private var recoveryPending = false
+    // Each tap recovers on its own; a timeout of one never interrupts recovery of the other.
+    private var scrollRecoveryPending = false
+    private var gestureRecoveryPending = false
 
     func setAxes(_ axes: ScrollAxes) { lock.withLock { self.axes = axes } }
 
@@ -231,7 +233,8 @@ final class ScrollTapWorker: @unchecked Sendable {
                     return
                 }
                 if wanted && (result == .finished || !CFMachPortIsValid(tap) || !CFMachPortIsValid(gestureTap)
-                    || (!recoveryPending && (!CGEvent.tapIsEnabled(tap: tap) || !CGEvent.tapIsEnabled(tap: gestureTap)))) {
+                    || (!scrollRecoveryPending && !CGEvent.tapIsEnabled(tap: tap))
+                    || (!gestureRecoveryPending && !CGEvent.tapIsEnabled(tap: gestureTap))) {
                     wanted = false
                     reported = .interrupted
                 }
@@ -251,9 +254,10 @@ final class ScrollTapWorker: @unchecked Sendable {
                 }
             }
             if type == .tapDisabledByTimeout {
-                if !recoveryPending, let disabledTap = isGestureTap ? gestureTap : tap,
+                let isPending = isGestureTap ? gestureRecoveryPending : scrollRecoveryPending
+                if !isPending, let disabledTap = isGestureTap ? gestureTap : tap,
                    CFMachPortIsValid(disabledTap), recovery.shouldRetry(at: MetricsTime.now()) {
-                    recoveryPending = true
+                    if isGestureTap { gestureRecoveryPending = true } else { scrollRecoveryPending = true }
                     let request = requestRecovery
                     DispatchQueue.main.async { [self] in request(self, isGestureTap) }
                 } else {
@@ -285,9 +289,10 @@ final class ScrollTapWorker: @unchecked Sendable {
     func finishRecovery(gesture: Bool) {
         let resume: @Sendable () -> Void = { [self] in
             lock.withLock {
-                guard wanted, recoveryPending, let disabledTap = gesture ? gestureTap : tap,
+                guard wanted, gesture ? gestureRecoveryPending : scrollRecoveryPending,
+                      let disabledTap = gesture ? gestureTap : tap,
                       CFMachPortIsValid(disabledTap) else { return }
-                recoveryPending = false
+                if gesture { gestureRecoveryPending = false } else { scrollRecoveryPending = false }
                 CGEvent.tapEnable(tap: disabledTap, enable: true)
                 classifier = ScrollSourceClassifier()
                 sourceResolver.reset()

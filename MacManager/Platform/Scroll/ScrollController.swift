@@ -19,6 +19,8 @@ final class ScrollController: ApplicationLifecycleParticipant {
     private var suspended = true
     private var attempts = 0
     private var launchAttempted = false
+    /// Set from a successful launch until this instance terminates, possibly across a suspension.
+    private var replacementLaunched = false
     private var relaunchGeneration = 0
     private let maxAttempts: Int
     private let retryDelay: Duration
@@ -61,7 +63,10 @@ final class ScrollController: ApplicationLifecycleParticipant {
                 self.relaunchGeneration += 1
                 self.relaunchTask?.cancel(); self.relaunchTask = nil
             }
-            else if self.invalidated { self.beginRelaunch() }
+            else if self.invalidated {
+                self.terminateIfReplaced()
+                self.beginRelaunch()
+            }
         }
         let appCenter = NotificationCenter.default
         let token = appCenter.addObserver(forName: NSApplication.didBecomeActiveNotification,
@@ -130,9 +135,12 @@ final class ScrollController: ApplicationLifecycleParticipant {
                 if valid {
                     self.launchAttempted = true
                     let launched = await self.launch(self.watcher.bundleURL)
-                    guard self.running, !self.suspended, !Task.isCancelled else { return }
-                    if launched { self.terminate() }
-                    else { self.diagnostics.record(.scroll, kind: "relaunchFailed") }
+                    // A suspension cancels this task but cannot undo the launch, so its result counts.
+                    guard self.running else { return }
+                    if launched {
+                        self.replacementLaunched = true
+                        self.terminateIfReplaced()
+                    } else { self.diagnostics.record(.scroll, kind: "relaunchFailed") }
                     return
                 }
                 guard self.attempts < self.maxAttempts else { break }
@@ -140,6 +148,13 @@ final class ScrollController: ApplicationLifecycleParticipant {
             }
             if self.running && !Task.isCancelled { self.diagnostics.record(.scroll, kind: "replacementValidationFailed") }
         }
+    }
+
+    /// Hands over to the launched replacement once, as soon as the session is active.
+    private func terminateIfReplaced() {
+        guard running, !suspended, replacementLaunched else { return }
+        replacementLaunched = false
+        terminate()
     }
 
     /// Records the transition and adds a diagnostic for driver failure or interruption.
