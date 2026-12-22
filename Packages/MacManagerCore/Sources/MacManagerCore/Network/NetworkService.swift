@@ -9,15 +9,22 @@ public final class NetworkService {
     public private(set) var observedAt: Date?
     public private(set) var enabled: Bool
     public private(set) var refreshIntervalSeconds: Double = 900
-    @ObservationIgnored private var periodicDeadline = false
+    private enum Deadline { case fixed, periodic, failureRetry }
+    @ObservationIgnored private var deadline = Deadline.fixed
     public var nextRefreshDeadline: TimeInterval? {
         enabled && !suspended && receivedEnvironment && environment.online && request == nil ? nextAttempt : nil
     }
     /// Updates the regular lookup cadence without replacing a route-change or cancellation deadline.
+    /// A failure retry can only move earlier, so that it never waits longer than the new cadence.
     public func setRefreshInterval(_ seconds: Double) {
         guard seconds.isFinite, seconds >= 30 else { return }
         refreshIntervalSeconds = seconds
-        if periodicDeadline, let lastAttempt { nextAttempt = lastAttempt + seconds }
+        guard let lastAttempt else { return }
+        switch deadline {
+        case .fixed: break
+        case .periodic: nextAttempt = lastAttempt + seconds
+        case .failureRetry: nextAttempt = min(nextAttempt, lastAttempt + seconds)
+        }
     }
     @ObservationIgnored private let lookup: @Sendable () async throws -> String
     @ObservationIgnored private let diagnostics: DiagnosticsStore?
@@ -25,6 +32,7 @@ public final class NetworkService {
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var lastAttempt: TimeInterval?
     @ObservationIgnored private var nextAttempt: TimeInterval = 0
+    @ObservationIgnored private var consecutiveFailures = 0
     @ObservationIgnored private var receivedEnvironment = false
     @ObservationIgnored private var suspended = false
 
@@ -81,7 +89,7 @@ public final class NetworkService {
     public func refresh(now: TimeInterval, manual: Bool = false) async {
         guard !Task.isCancelled, enabled, !suspended, receivedEnvironment, environment.online, request == nil,
               manual || now >= nextAttempt else { return }
-        lastAttempt = now; nextAttempt = now + refreshIntervalSeconds; periodicDeadline = true
+        lastAttempt = now; nextAttempt = now + refreshIntervalSeconds; deadline = .periodic
         publicAddress = nil; observedAt = nil; state = .loading
         let token = generation
         let task = Task {
@@ -96,10 +104,11 @@ public final class NetworkService {
             try Task.checkCancellation()
             guard IPv4.isPublic(address) else { throw PublicIPClient.Failure.invalidResponse }
             publicAddress = address; observedAt = Date(); state = .available
+            consecutiveFailures = 0
         } catch {
             guard generation == token else { return }
             if Task.isCancelled || task.isCancelled {
-                periodicDeadline = false
+                deadline = .fixed
                 nextAttempt = now + 30
                 state = restingState
                 return
@@ -113,7 +122,16 @@ public final class NetworkService {
             diagnostics?.record(.network, kind: kind)
             MacManagerLog.network.error("Public address lookup failed: \(kind, privacy: .public)")
             state = .failed
+            scheduleFailureRetry(after: now)
         }
+    }
+
+    /// Retries after 60, 120, 240... seconds, never waiting longer than the regular interval.
+    private func scheduleFailureRetry(after now: TimeInterval) {
+        let delay = 60 * pow(2, Double(min(consecutiveFailures, 10)))
+        consecutiveFailures += 1
+        deadline = .failureRetry
+        nextAttempt = now + min(delay, refreshIntervalSeconds)
     }
 
     private var restingState: PublicIPState {
@@ -123,7 +141,7 @@ public final class NetworkService {
     }
 
     private func invalidate() {
-        periodicDeadline = false
+        deadline = .fixed; consecutiveFailures = 0
         generation += 1; request?.cancel(); request = nil
         publicAddress = nil; observedAt = nil
     }

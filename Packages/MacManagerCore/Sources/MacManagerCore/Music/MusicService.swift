@@ -74,7 +74,8 @@ public protocol MusicPlayerAdapter: Sendable {
         }
     }
     /// Waits for prior reads and cache cleanup before polling. A command that just refreshed
-    /// the snapshot can defer the first poll to the normal interval.
+    /// the snapshot defers the first poll by one second, even when paused, because players can
+    /// still report the previous state right after accepting a command.
     private func startLoop(waitingFor previousLoop: Task<Void, Never>? = nil, readImmediately: Bool = true) {
         let token = generation, previousCleanup = cleanup
         loop = Task { [weak self] in
@@ -83,10 +84,12 @@ public protocol MusicPlayerAdapter: Sendable {
             await previousLoop?.value
             await previousCleanup?.value
             guard let self, !Task.isCancelled, self.visible, token == self.generation else { return }
+            var settling = !readImmediately
             if readImmediately { await self.refresh(token: token) }
             while !Task.isCancelled, self.visible, token == self.generation {
-                let seconds = self.snapshot.availability == .idle ||
+                let seconds = settling || self.snapshot.availability == .idle ||
                     (self.snapshot.availability == .ready && self.snapshot.playback == .playing) ? 1 : 3
+                settling = false
                 do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
                 await self.refresh(token: token)
             }

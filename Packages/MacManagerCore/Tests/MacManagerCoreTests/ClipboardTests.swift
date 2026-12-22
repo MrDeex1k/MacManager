@@ -1086,3 +1086,76 @@ func clipboardRichTextCapturePrecedenceAndGuards() throws {
     #expect(!entry.hasCompleteText)
     #expect(try await repository.search("雪", entries: entries, preferences: .init(), now: now, limit: 1) == entries)
 }
+
+@MainActor @Test(arguments: [false, true])
+func clipboardDeletingAnEntryKeepsACopyMadeJustBefore(captureStarted: Bool) async throws {
+    let directory = clipboardDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let repository = ClipboardRepository(directory: directory, keys: ClipboardTestKey())
+    let mock = ClipboardMock()
+    let service = ClipboardService(preferences: .init(), pasteboard: mock, repository: repository, storageExists: false)
+    defer { service.stop() }
+    await service.start()
+    mock.copy("old")
+    service.poll()
+    #expect(await waitUntil { service.entries.count == 1 })
+    let id = try #require(service.entries.first?.id)
+
+    mock.copy("fresh")
+    if captureStarted { service.poll() }
+    await service.delete(id)
+    service.poll()
+    #expect(await waitUntil { service.entries.map(\.text) == ["fresh"] })
+}
+
+@MainActor @Test func clipboardDeletingFromAFullHistoryDoesNotEvictAnotherEntryForAPendingCopy() async throws {
+    let directory = clipboardDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let repository = ClipboardRepository(directory: directory, keys: ClipboardTestKey())
+    var settings = ClipboardPreferences(); settings.maximumCount = 2
+    let mock = ClipboardMock()
+    let service = ClipboardService(preferences: settings, pasteboard: mock, repository: repository, storageExists: false)
+    defer { service.stop() }
+    await service.start()
+    for (index, text) in ["oldest", "selected"].enumerated() {
+        mock.copy(text); service.poll()
+        #expect(await waitUntil { service.entries.count == index + 1 })
+    }
+    let id = try #require(service.entries.first { $0.text == "selected" }?.id)
+
+    mock.copy("fresh"); service.poll()
+    await service.delete(id)
+    #expect(service.entries.map(\.text) == ["fresh", "oldest"])
+    await service.refresh()
+    #expect(service.entries.map(\.text) == ["fresh", "oldest"])
+}
+
+@MainActor @Test(arguments: [false, true])
+func clipboardDeletionSurvivesALockWhileACaptureIsPending(resumesImmediately: Bool) async throws {
+    let directory = clipboardDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let repository = ClipboardRepository(directory: directory, keys: ClipboardTestKey())
+    let mock = ClipboardMock()
+    let service = ClipboardService(preferences: .init(), pasteboard: mock, repository: repository, storageExists: false)
+    defer { service.stop() }
+    await service.start()
+    for (index, text) in ["kept", "selected"].enumerated() {
+        mock.copy(text); service.poll()
+        #expect(await waitUntil { service.entries.count == index + 1 })
+    }
+    let id = try #require(service.entries.first { $0.text == "selected" }?.id)
+
+    mock.copy("fresh"); service.poll()
+    // The deletion starts first and waits for the capture; the lock then cancels that capture.
+    let deletion = Task { await service.delete(id) }
+    let lock = Task { service.suspend() }
+    await lock.value
+    if resumesImmediately { await service.setSuspended(false) }
+    await deletion.value
+    if !resumesImmediately { await service.setSuspended(false) }
+    #expect(!service.suspended)
+    #expect(!service.entries.contains { $0.id == id })
+    #expect(service.entries.contains { $0.text == "kept" })
+    let stored = try await repository.load(preferences: .init(), now: Date())
+    #expect(!stored.entries.contains { $0.id == id })
+}

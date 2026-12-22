@@ -2,6 +2,7 @@
 // AGPL-3.0-or-later; used under AGPL-3.0. Source: c5cff8cbb9b7e12ac75c058da9573045c76029b7.
 // Modified 2026-09-23: explicit roots only, serial bounded queries, no recent-file history.
 // Modified 2026-10-03: asynchronous gathering with cancellation and a bounded timeout.
+// Modified 2026-12-21: rank gathered names before applying the result limit.
 import CoreServices
 import Foundation
 
@@ -42,12 +43,28 @@ public actor LauncherFileSearch {
             return path == root || path.hasPrefix(root == "/" ? "/" : root + "/")
         }
     }
+    /// Orders file names by match quality. The base name counts on its own, so "report" matches
+    /// "report.pdf" exactly. Names holding only separated terms follow whole-phrase matches.
+    static func rankedIndices(of names: [String], query: String) -> [Int] {
+        let query = FuzzyMatch.Query(query.split(whereSeparator: \.isWhitespace).joined(separator: " "))
+        func score(_ name: String) -> Int {
+            [name, (name as NSString).deletingPathExtension].compactMap { candidate in
+                FuzzyMatch.match(query, candidate: candidate).flatMap { $0.tier.isLiteral ? $0.score : nil }
+            }.max() ?? 0
+        }
+        let scores = names.map(score)
+        return names.indices.sorted {
+            if scores[$0] != scores[$1] { return scores[$0] > scores[$1] }
+            let order = names[$0].localizedStandardCompare(names[$1])
+            return order == .orderedSame ? $0 < $1 : order == .orderedAscending
+        }
+    }
     public func search(_ text: String, roots: [URL], filter: LauncherFileFilter) async throws -> [LauncherEntry] {
         try Task.checkCancellation()
         let roots = roots.filter { $0.isFileURL }.map { $0.standardizedFileURL.resolvingSymlinksInPath() }
         guard !roots.isEmpty, text.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2,
               let expression = Self.expression(text, filter: filter) else { return [] }
-        let operation = SpotlightSearchOperation(expression: expression, roots: roots)
+        let operation = SpotlightSearchOperation(text: text, expression: expression, roots: roots)
         return try await withTaskCancellationHandler {
             try Task.checkCancellation()
             return try await operation.value()
@@ -61,14 +78,17 @@ public actor LauncherFileSearch {
 /// leaving the queue free to stop the query immediately when the caller cancels.
 private final class SpotlightSearchOperation: @unchecked Sendable {
     private let queue = DispatchQueue(label: "dev.macmanager.launcher-spotlight", qos: .userInitiated)
+    /// Only names are read for every candidate; paths are resolved until the result limit.
+    private static let candidateLimit = 1_000
+    private let text: String
     private let expression: String
     private let roots: [URL]
     private var query: MDQuery?
     private var continuation: CheckedContinuation<[LauncherEntry], any Error>?
     private var cancelled = false
 
-    init(expression: String, roots: [URL]) {
-        self.expression = expression; self.roots = roots
+    init(text: String, expression: String, roots: [URL]) {
+        self.text = text; self.expression = expression; self.roots = roots
     }
 
     func value() async throws -> [LauncherEntry] {
@@ -81,7 +101,7 @@ private final class SpotlightSearchOperation: @unchecked Sendable {
                 }
                 self.query = query
                 MDQuerySetSearchScope(query, roots as CFArray, 0)
-                MDQuerySetMaxCount(query, 200)
+                MDQuerySetMaxCount(query, Self.candidateLimit)
                 MDQuerySetDispatchQueue(query, queue)
                 CFNotificationCenterAddObserver(CFNotificationCenterGetLocalCenter(),
                     Unmanaged.passUnretained(self).toOpaque(), Self.didFinish,
@@ -114,7 +134,12 @@ private final class SpotlightSearchOperation: @unchecked Sendable {
         guard let query, continuation != nil else { return }
         var results: [LauncherEntry] = []
         let paths = roots.map(\.path)
-        for index in 0..<min(MDQueryGetResultCount(query), 200) {
+        let names = (0..<min(MDQueryGetResultCount(query), Self.candidateLimit)).map { index in
+            MDQueryGetAttributeValueOfResultAtIndex(query, kMDItemFSName, index).map {
+                Unmanaged<CFString>.fromOpaque($0).takeUnretainedValue() as String
+            } ?? ""
+        }
+        for index in LauncherFileSearch.rankedIndices(of: names, query: text) {
             guard let raw = MDQueryGetResultAtIndex(query, index) else { continue }
             let item = Unmanaged<MDItem>.fromOpaque(raw).takeUnretainedValue()
             guard let path = MDItemCopyAttribute(item, kMDItemPath) as? String else { continue }

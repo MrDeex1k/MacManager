@@ -76,19 +76,23 @@ struct LauncherView: View {
                     Spacer()
                     if controller.clipboardMode {
                         Text(controller.strings("clipboard.status.\(controller.clipboard?.status.rawValue ?? "disabled")"))
-                            .foregroundStyle(Color.white)
+                            .foregroundStyle(.secondary)
                     } else if controller.options.filesEnabled {
                         Picker(controller.strings("launcher.files.filter"), selection: Binding(
                             get: { controller.fileFilter }, set: { controller.fileFilter = $0; controller.refreshResults() })) {
                             ForEach(LauncherFileFilter.allCases, id: \.self) {
                                 Text(controller.strings("launcher.files." + $0.rawValue)).tag($0)
                             }
-                        }.labelsHidden().fixedSize()
+                        }
+                        .labelsHidden()
+                        .controlSize(.small)
+                        .fixedSize()
                     }
                 }
                 .font(.caption.weight(.medium)).padding(.horizontal, 24).frame(height: 30)
-                .background(AppTheme.canvas, in:
-                    UnevenRoundedRectangle(bottomLeadingRadius: 24, bottomTrailingRadius: 24))
+                .overlay(alignment: .top) {
+                    Divider().padding(.horizontal, 18).accessibilityHidden(true).allowsHitTesting(false)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

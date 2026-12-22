@@ -214,3 +214,27 @@ private actor ControlledMusicAdapter: MusicPlayerAdapter {
     service.setVisible(false)
     #expect(await waitUntil { await adapter.releases == 2 })
 }
+
+private actor PausedMusicAdapter: MusicPlayerAdapter {
+    var reads = 0
+    func read() -> MusicSnapshot {
+        reads += 1
+        return MusicSnapshot(availability: .ready, playback: .paused, trackID: "1")
+    }
+    func perform(_ command: MusicCommand) -> MusicAvailability { .ready }
+    func requestAccess() -> MusicAvailability { .ready }
+    func releaseArtwork() {}
+}
+
+/// Players can report the old playback state right after accepting a command.
+@Test @MainActor func musicRechecksSoonAfterACommandEvenWhenTheFirstReadIsPaused() async {
+    let adapter = PausedMusicAdapter()
+    let service = MusicService(adapter: adapter)
+    service.setVisible(true)
+    #expect(await waitUntil { service.snapshot.availability == .ready })
+    service.perform(.playPause)
+    #expect(await waitUntil { !service.busy })
+    let reads = await adapter.reads
+    #expect(await waitUntil(timeout: .seconds(2)) { await adapter.reads > reads })
+    service.setVisible(false)
+}

@@ -181,6 +181,10 @@ private func launcherEntry(_ id: String, _ title: String, alternate: [String] = 
         if case .file(let url) = $0.action { return LauncherFileSearch.isWithinRoots(url, roots: [root]) }
         return false
     })
+    // Many names contain "Tests", so alphabetical order would differ from the ranking.
+    let titles = try await search.search("Tests", roots: [root], filter: .all).map(\.title)
+    #expect(titles.count > 1)
+    #expect(LauncherFileSearch.rankedIndices(of: titles, query: "Tests") == Array(titles.indices))
     #expect(try await search.search("README.md", roots: [root], filter: .images).isEmpty)
     #expect(try await search.search("README.md", roots: [], filter: .all).isEmpty)
 }
@@ -417,4 +421,16 @@ private func launcherEntry(_ id: String, _ title: String, alternate: [String] = 
     try fm.removeItem(at: link)
     try fm.createSymbolicLink(at: link, withDestinationURL: outside.appendingPathComponent("private.txt"))
     #expect(!LauncherFileSearch.isWithinRoots(link, roots: [allowed]))
+}
+
+@Test func launcherFileRankingPrefersNameQualityOverAlphabeticalOrder() {
+    let names = ["annual report.txt", "myreport.txt", "report-2024.txt", "report.pdf", "Report"]
+    let ranked = LauncherFileSearch.rankedIndices(of: names, query: "report").map { names[$0] }
+    #expect(ranked == ["Report", "report.pdf", "report-2024.txt", "annual report.txt", "myreport.txt"])
+}
+
+@Test func launcherFileRankingKeepsSeparatedTermsAfterWholePhraseMatches() {
+    let names = ["2024 tax report.txt", "tax 2024.txt"]
+    let ranked = LauncherFileSearch.rankedIndices(of: names, query: "tax 2024").map { names[$0] }
+    #expect(ranked == ["tax 2024.txt", "2024 tax report.txt"])
 }

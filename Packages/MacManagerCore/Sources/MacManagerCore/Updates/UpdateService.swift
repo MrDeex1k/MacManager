@@ -10,6 +10,8 @@ public enum UpdateCheckTrigger: Sendable {
 @Observable
 public final class UpdateService {
     public static let automaticInterval: TimeInterval = 7 * 24 * 60 * 60
+    /// A failed check must not postpone the next automatic one by the full interval.
+    public static let failureRetryInterval: TimeInterval = 24 * 60 * 60
     public static let manualCooldown: TimeInterval = 60
 
     public private(set) var status: UpdateStatus
@@ -101,7 +103,8 @@ public final class UpdateService {
     /// Returns the next automatic deadline only while automatic checks are enabled and idle.
     public func nextAutomaticDate(now: Date) -> Date? {
         guard automaticChecksEnabled, request == nil else { return nil }
-        return checkDeadline(after: Self.automaticInterval, now: now) ?? now
+        let interval = lastFailure == nil ? Self.automaticInterval : Self.failureRetryInterval
+        return checkDeadline(after: interval, now: now) ?? now
     }
 
     public func automaticCheckIsDue(at now: Date) -> Bool {
