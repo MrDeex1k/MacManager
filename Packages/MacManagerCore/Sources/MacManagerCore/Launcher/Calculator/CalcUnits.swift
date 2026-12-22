@@ -62,10 +62,30 @@ enum CalcUnits {
             return nil
         }
 
+        if reciprocal(from, to) {
+            guard let output = reciprocalValue(input, from: from, to: to) else { return nil }
+            return .value(input: input, from: from, to: to, output: output)
+        }
         guard from.category == to.category else { return .mismatch(from: from, to: to) }
         let output = (input * from.factor + from.offset - to.offset) / to.factor
         guard output.isFinite else { return nil }
         return .value(input: input, from: from, to: to, output: output)
+    }
+
+    static func reciprocal(_ from: UnitDef, _ to: UnitDef) -> Bool {
+        if (from.category == .fuelEconomy && to.category == .fuelConsumption)
+            || (from.category == .fuelConsumption && to.category == .fuelEconomy) { return true }
+        let speed = CalcDimension(length: 1, time: -1)
+        let pace = CalcDimension(length: -1, time: 1)
+        return (from.dimension == speed && to.dimension == pace)
+            || (from.dimension == pace && to.dimension == speed)
+    }
+
+    static func reciprocalValue(_ amount: Double, from: UnitDef, to: UnitDef) -> Double? {
+        let base = amount * from.factor
+        guard base != 0 else { return nil }
+        let output = 1 / base / to.factor
+        return output.isFinite ? output : nil
     }
 
     /// `day s` → `1 day` in `s`. Same category only, so two-word searches don't produce a card.

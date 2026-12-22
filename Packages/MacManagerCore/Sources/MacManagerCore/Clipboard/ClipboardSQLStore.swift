@@ -175,6 +175,19 @@ final class ClipboardSQLStore {
     func execute(_ sql: String) throws {
         guard let connection, sqlite3_exec(connection.handle, sql, nil, nil, nil) == SQLITE_OK else { throw ClipboardFailure.storage }
     }
+    /// Holds the write lock shared by every process using this store while `body` runs.
+    /// Transactions do not nest.
+    func transaction<Result>(_ body: () throws -> Result) throws -> Result {
+        try execute("BEGIN IMMEDIATE")
+        do {
+            let result = try body()
+            try execute("COMMIT")
+            return result
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+    }
     func bind(_ text: String, to query: OpaquePointer, at index: Int32) {
         text.withCString { ptr in
             _ = sqlite3_bind_text(query, index, ptr, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))

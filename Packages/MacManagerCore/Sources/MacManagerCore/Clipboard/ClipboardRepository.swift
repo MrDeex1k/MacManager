@@ -110,7 +110,7 @@ public actor ClipboardRepository {
         try Task.checkCancellation()
         try prune(preferences: preferences, now: now)
         stored = try sql.storedRecords()
-        cleanOrphans(records: stored.map(\.record))
+        cleanOrphans()
         if let current {
             try migrateLegacy(stored, ring: &ring, current: current, now: now)
             stored = try sql.storedRecords()
@@ -259,18 +259,22 @@ public actor ClipboardRepository {
         let bytes = payload.count + previewData.count
         guard bytes <= preferences.maximumBytes else { throw ClipboardFailure.tooLarge }
         do {
-            try Task.checkCancellation()
-            try payloads.write(payload, to: payloads.fileURL(id, role: .payload, format: .v2))
-            try payloads.write(previewData, to: payloads.fileURL(id, role: .preview, format: .v2))
-            try payloads.synchronizeDirectory()
-            try Task.checkCancellation()
-            let statement = try sql.statement("INSERT INTO entries(id, kind, captured, bytes, format) VALUES (?, ?, ?, ?, 2)")
-            defer { sqlite3_finalize(statement) }
-            sql.bind(id.uuidString, to: statement, at: 1)
-            sql.bind(content.kind.rawValue, to: statement, at: 2)
-            sqlite3_bind_double(statement, 3, now.timeIntervalSince1970)
-            sqlite3_bind_int64(statement, 4, Int64(bytes))
-            guard sqlite3_step(statement) == SQLITE_DONE else { throw ClipboardFailure.storage }
+            // The write lock covers the files too, so that another process cannot remove them as
+            // orphans before their row is committed.
+            try sql.transaction {
+                try Task.checkCancellation()
+                try payloads.write(payload, to: payloads.fileURL(id, role: .payload, format: .v2))
+                try payloads.write(previewData, to: payloads.fileURL(id, role: .preview, format: .v2))
+                try payloads.synchronizeDirectory()
+                try Task.checkCancellation()
+                let statement = try sql.statement("INSERT INTO entries(id, kind, captured, bytes, format) VALUES (?, ?, ?, ?, 2)")
+                defer { sqlite3_finalize(statement) }
+                sql.bind(id.uuidString, to: statement, at: 1)
+                sql.bind(content.kind.rawValue, to: statement, at: 2)
+                sqlite3_bind_double(statement, 3, now.timeIntervalSince1970)
+                sqlite3_bind_int64(statement, 4, Int64(bytes))
+                guard sqlite3_step(statement) == SQLITE_DONE else { throw ClipboardFailure.storage }
+            }
         } catch {
             try? removeFiles(id, format: .v2)
             if error is CancellationError { throw error }
@@ -384,7 +388,7 @@ public actor ClipboardRepository {
     public func maintain(preferences: ClipboardPreferences, now: Date) throws -> Set<UUID> {
         try open()
         let removed = try prune(preferences: preferences, now: now)
-        if orphanCleanupPending, let records = try? sql.records() { cleanOrphans(records: records) }
+        if orphanCleanupPending { cleanOrphans() }
         return removed
     }
 
@@ -434,9 +438,11 @@ public actor ClipboardRepository {
         return removed
     }
 
-    private func cleanOrphans(records: [ClipboardRecord]) {
+    /// Reads the records under the write lock. An insert in another process is then either
+    /// committed and visible, or has not written its files yet.
+    private func cleanOrphans() {
         do {
-            try payloads.removeOrphans(records: records)
+            try sql.transaction { try payloads.removeOrphans(records: sql.records()) }
             orphanCleanupPending = false
         } catch {
             orphanCleanupPending = true

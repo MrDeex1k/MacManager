@@ -9,6 +9,8 @@ private final class SMCStub: SMCReading {
         var keys: [UInt32] = []
         var fails = false
         var failsOpen = false
+        var missing: Set<UInt32> = []
+        var transient: Set<UInt32> = []
     }
     let state = Mutex(State())
     func open(_ connection: inout UInt32) -> Int32 {
@@ -27,8 +29,9 @@ private final class SMCStub: SMCReading {
         #expect(connection == 1)
         return state.withLock {
             $0.keys.append(key)
-            if $0.fails { info.length = 0; return -1 }
+            if $0.fails || $0.missing.contains(key) { info.length = 0; return -1 }
             if info.length == 0 { $0.metadataReads += 1; info.length = 4 }
+            if $0.transient.contains(key) { return -1 }
             value = key == 0x464e756d ? 0 : 50 // FNum: a real passive result, not a failed read.
             return 0
         }
@@ -86,6 +89,7 @@ private final class SMCStub: SMCReading {
     #expect(failed.fans == .unavailable && failed.powerWatts == nil)
     #expect(reader.state.withLock { $0.closes } == 1)
     reader.state.withLock { $0.fails = false }
+    await sampler.reset()
     let recovered = await sampler.sample(catalog: catalog)
     #expect(recovered.cpuTemperature == 50 && recovered.fans == .passive)
     #expect(reader.state.withLock { $0.opens } == 3)
@@ -116,4 +120,68 @@ private final class SMCStub: SMCReading {
 @Test func hardwareBridgeRejectsMissingOutputPointersBeforeReadingSystem() {
     #expect(mm_cpu_read(nil) != 0)
     #expect(mm_memory_read(nil) != 0)
+}
+
+@Test func missingKeysAreRetriedWithoutRepeatedUnsupportedWorkAndResetInvalidatesProbe() async {
+    let reader = SMCStub(), sampler = HardwareSensorSampler(reader: reader)
+    let catalog = SensorCatalog(processor: "Apple M4 Pro")
+    let request = MetricSamplingRequest(kinds: [], cpuTemperature: true, gpuTemperature: false, fans: false)
+    _ = reader.state.withLock { $0.missing.insert(0x54434d62) }
+    for _ in 0..<30 {
+        let snapshot = await sampler.sample(catalog: catalog, request: request)
+        #expect(snapshot.cpuTemperature == nil && snapshot.readings.count == 1)
+    }
+    reader.state.withLock { #expect($0.opens == 1 && $0.keys.count == 1 && $0.closes == 1) }
+    reader.state.withLock { $0.missing.removeAll() }
+    #expect(await sampler.sample(catalog: catalog, request: request).cpuTemperature == 50)
+    await sampler.reset()
+    reader.state.withLock { #expect($0.opens == 2 && $0.closes == 2) }
+}
+
+@Test func transientReadFailuresAreRetriedOnTheNextSampleWithFreshMetadata() async {
+    let reader = SMCStub(), sampler = HardwareSensorSampler(reader: reader)
+    let catalog = SensorCatalog(processor: "Apple M4 Pro")
+    let request = MetricSamplingRequest(kinds: [.power], cpuTemperature: true, gpuTemperature: true, fans: true)
+    let failing: Set<UInt32> = [0x54434d62, 0x464e756d, 0x50535452] // TCMb, FNum, PSTR.
+    reader.state.withLock { $0.transient = failing }
+    let failed = await sampler.sample(catalog: catalog, request: request)
+    #expect(failed.cpuTemperature == nil && failed.fans == .unavailable && failed.powerWatts == nil)
+    let metadataReads = reader.state.withLock { state in
+        state.transient.removeAll()
+        return state.metadataReads
+    }
+    let recovered = await sampler.sample(catalog: catalog, request: request)
+    #expect(recovered.cpuTemperature == 50 && recovered.fans == .passive && recovered.powerWatts == 50)
+    #expect(reader.state.withLock { $0.metadataReads } == metadataReads + failing.count)
+    await sampler.reset()
+}
+
+@Test func partialProfileKeepsReadableValuesWhileMissingKeysAreDeferred() async {
+    let reader = SMCStub(), sampler = HardwareSensorSampler(reader: reader)
+    let catalog = SensorCatalog(processor: "Apple M4 Pro")
+    let request = MetricSamplingRequest(kinds: [], cpuTemperature: false, gpuTemperature: true, fans: false)
+    _ = reader.state.withLock { $0.missing.insert(0x54673155) } // Tg1U
+    for _ in 0..<3 {
+        let snapshot = await sampler.sample(catalog: catalog, request: request)
+        #expect(snapshot.gpuTemperature == 50 && snapshot.availableGPUCount == 7)
+        #expect(snapshot.readings.first { $0.sensor.key == "Tg1U" }?.availability == .unavailable)
+    }
+    reader.state.withLock { #expect($0.keys.filter { $0 == 0x54673155 }.count == 1) }
+    await sampler.reset()
+    _ = await sampler.sample(catalog: catalog, request: request)
+    reader.state.withLock { #expect($0.keys.filter { $0 == 0x54673155 }.count == 2) }
+    await sampler.reset()
+}
+
+@Test func switchingProfilesWithTheSameKeysInvalidatesMetadata() async {
+    let reader = SMCStub(), sampler = HardwareSensorSampler(reader: reader)
+    let request = MetricSamplingRequest(kinds: [], cpuTemperature: true, gpuTemperature: false, fans: false)
+    let first = SensorCatalog(processor: "Apple M1")
+    let second = SensorCatalog(processor: "Apple M1 Pro")
+    #expect(first.cpuKeys == second.cpuKeys)
+    _ = await sampler.sample(catalog: first, request: request)
+    let count = reader.state.withLock { $0.metadataReads }
+    _ = await sampler.sample(catalog: second, request: request)
+    #expect(reader.state.withLock { $0.metadataReads } == count * 2)
+    await sampler.reset()
 }

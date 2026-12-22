@@ -118,6 +118,31 @@ private func clipboardDirectory() -> URL {
     #expect(try await repo.load(preferences: .init(), now: now).entries.isEmpty)
 }
 
+@Test func clipboardCleanupKeepsFilesOfAnInsertInAnotherProcess() async throws {
+    let directory = clipboardDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let repo = ClipboardRepository(directory: directory, keys: ClipboardTestKey())
+    let now = Date(timeIntervalSince1970: 1_000_000)
+    try await repo.insert(ClipboardContent(kind: .text, data: Data("first".utf8)), preferences: .init(), now: now)
+
+    // The other process has written its files but not yet committed its row.
+    let other = ClipboardSQLStore(directory: directory)
+    try other.open()
+    try other.execute("BEGIN IMMEDIATE")
+    let id = UUID()
+    let paths = ["payload2", "preview2"].map { directory.appendingPathComponent("\(id.uuidString).\($0)") }
+    for path in paths { try Data([1, 2, 3]).write(to: path) }
+    #expect(try await repo.load(preferences: .init(), now: now).entries.count == 1)
+    #expect(paths.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
+    #expect(try await repo.nextExpiration(preferences: .init()) == .distantPast)
+
+    try other.execute("INSERT INTO entries(id, kind, captured, bytes, format) VALUES ('\(id.uuidString)', 'text', 1000000, 6, 2)")
+    try other.execute("COMMIT")
+    try await repo.maintain(preferences: .init(), now: now)
+    #expect(paths.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
+    #expect(try await repo.nextExpiration(preferences: .init()) != .distantPast)
+}
+
 @Test func clipboardPrivacyFiltersMarkersAndEitherSource() {
     for marker in ClipboardPrivacy.ignoredTypes {
         #expect(ClipboardPrivacy.shouldSkip(types: [marker], declaredSource: nil, foregroundSource: nil, exclusions: []))
@@ -125,6 +150,79 @@ private func clipboardDirectory() -> URL {
     #expect(ClipboardPrivacy.shouldSkip(types: [], declaredSource: "secret.app", foregroundSource: "other.app", exclusions: ["secret.app"]))
     #expect(ClipboardPrivacy.shouldSkip(types: [], declaredSource: "other.app", foregroundSource: "secret.app", exclusions: ["secret.app"]))
     #expect(!ClipboardPrivacy.shouldSkip(types: ["public.utf8-plain-text"], declaredSource: nil, foregroundSource: nil, exclusions: []))
+}
+
+@Test func clipboardStagedFileClassificationRespectsBoundaries() throws {
+    let home = FileManager.default.homeDirectoryForCurrentUser
+    func eligible(_ url: URL, _ source: String? = "example.app") -> Bool {
+        ClipboardStagedFile(urlString: url.absoluteString, foregroundBundleID: source).isEligible()
+    }
+    let temp = clipboardDirectory()
+    try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: temp) }
+    #expect(eligible(temp.appendingPathComponent("image.png"), nil))
+    let container = home.appendingPathComponent("Library/Containers/example.app/image.png")
+    #expect(eligible(container))
+    #expect(!eligible(container, nil))
+    #expect(!eligible(container, "other.app"))
+    #expect(!eligible(container, "../example.app"))
+    #expect(!eligible(home.appendingPathComponent("Documents/image.png")))
+    #expect(!eligible(home.appendingPathComponent("Library/Containers/example.app.evil/image.png")))
+    #expect(!ClipboardStagedFile(urlString: "https://example.com/image.png", foregroundBundleID: nil).isEligible())
+    let escape = temp.appendingPathComponent("escape")
+    try FileManager.default.createSymbolicLink(at: escape, withDestinationURL: home)
+    #expect(!eligible(escape.appendingPathComponent("Documents/image.png")))
+    #expect(!eligible(URL(fileURLWithPath: "/tmp/../../Users/example/image.png")))
+}
+
+@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["MM_SYSTEM_TESTS"] == "1", "Requires named pasteboard access"))
+func clipboardCapturesOnlyStagedFileImages() async throws {
+    let board = NSPasteboard(name: .init("MacManagerTests-\(UUID().uuidString)"))
+    defer { board.releaseGlobally() }
+    var foreground: String? = "example.app"
+    let adapter = SystemClipboardPasteboard(pasteboard: board, foregroundBundleID: { foreground })
+    let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2,
+        bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+    let png = try #require(bitmap.representation(using: .png, properties: [:]))
+    func write(_ url: URL, pixels: Data? = nil, marker: String? = nil) {
+        let item = NSPasteboardItem()
+        item.setString(url.absoluteString, forType: .fileURL)
+        item.setString("filename.png", forType: .string)
+        if let pixels { item.setData(pixels, forType: .png) }
+        if let marker { item.setData(Data(), forType: .init(marker)) }
+        board.clearContents()
+        #expect(board.writeObjects([item]))
+    }
+    let temp = clipboardDirectory().appendingPathComponent("image.png")
+    write(temp, pixels: png)
+    guard case .content(let raw) = adapter.capture(exclusions: []) else { Issue.record("Expected staged image"); return }
+    let normalized = try raw.normalized()
+    #expect(normalized.kind == .image && normalized.thumbnail != nil)
+    let storage = clipboardDirectory()
+    defer { try? FileManager.default.removeItem(at: storage) }
+    let key = ClipboardTestKey()
+    let now = Date()
+    let repository = ClipboardRepository(directory: storage, keys: key)
+    try await repository.insert(normalized, preferences: .init(), now: now)
+    let reopened = ClipboardRepository(directory: storage, keys: key)
+    let entries = try await reopened.load(preferences: .init(), now: now).entries
+    let id = try #require(entries.first?.id)
+    let restored = try await reopened.restore(id, preferences: .init(), now: now)
+    #expect(restored.kind == .image && restored.data == normalized.data)
+    write(temp)
+    guard case .skipped = adapter.capture(exclusions: []) else { Issue.record("File without pixels was captured"); return }
+    write(temp, pixels: png, marker: "org.nspasteboard.ConcealedType")
+    guard case .skipped = adapter.capture(exclusions: []) else { Issue.record("Concealed image was captured"); return }
+    write(temp, pixels: png)
+    guard case .skipped = adapter.capture(exclusions: ["example.app"]) else { Issue.record("Excluded app was captured"); return }
+    foreground = "com.apple.finder"
+    guard case .skipped = adapter.capture(exclusions: []) else { Issue.record("Finder file was captured"); return }
+    foreground = "example.app"
+    write(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/image.png"), pixels: png)
+    guard case .content(let file) = adapter.capture(exclusions: []) else { Issue.record("Expected deferred classification"); return }
+    #expect(throws: ClipboardStagedFile.Skipped.self) { try file.normalized() }
+    write(temp, pixels: Data(count: 40_000_001))
+    guard case .rejected(.tooLarge) = adapter.capture(exclusions: []) else { Issue.record("Oversized image was accepted"); return }
 }
 
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["MM_SYSTEM_TESTS"] == "1", "Requires MM_SYSTEM_TESTS=1 and system services access")) func clipboardAdapterRoundTripsSyntheticTextAndImageWithoutGeneralClipboard() throws {
@@ -819,6 +917,78 @@ private final class RecoverableClipboardKey: ClipboardKeyProviding, @unchecked S
     let thumbnail = try #require(CGImageSourceCreateImageAtIndex(preview, 0, nil))
     #expect(image.width == 640 && image.height == 480)
     #expect(thumbnail.width <= 320 && thumbnail.height <= 320)
+}
+
+@Test func clipboardStagedImagesDoNotRequireAccessToTheReferencedFile() throws {
+    let directory = clipboardDirectory()
+    let closed = directory.appendingPathComponent("closed", isDirectory: true)
+    try FileManager.default.createDirectory(at: closed, withIntermediateDirectories: true)
+    defer {
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: closed.path)
+        try? FileManager.default.removeItem(at: directory)
+    }
+    try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: closed.path)
+    let file = closed.appendingPathComponent("image.png")
+    #expect(ClipboardStagedFile(urlString: file.absoluteString, foregroundBundleID: nil).isEligible())
+}
+
+@Test func clipboardRichTextOfflineConversion() throws {
+    let rtf = Data(#"{\rtf1\ansi Hello \b world\b0}"#.utf8)
+    #expect(String(data: try #require(ClipboardRichText.rtf(rtf)), encoding: .utf8) == "Hello world")
+    #expect(ClipboardRichText.rtf(Data("invalid".utf8)) == nil)
+    #expect(ClipboardRichText.html(Data()) == nil)
+    #expect(ClipboardRichText.html(Data("<p>".utf8)) == nil)
+    #expect(ClipboardRichText.html(Data("<broken".utf8)) == nil)
+    #expect(ClipboardRichText.html(Data(repeating: 65, count: ClipboardRichText.maximumInputBytes + 1)) == nil)
+    let html = #"<style>@import url(https://example.invalid/a); body { background: url(https://example.invalid/b) }</style><p>Hello &amp; world<img src="https://example.invalid/image"></p><script>fetch('https://example.invalid')</script>"#
+    #expect(String(data: try #require(ClipboardRichText.html(Data(html.utf8))), encoding: .utf8) == "Hello & world")
+}
+
+@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["MM_SYSTEM_TESTS"] == "1", "Requires named pasteboard access"))
+func clipboardRichTextCapturePrecedenceAndGuards() throws {
+    let board = NSPasteboard(name: .init("MacManagerTests-\(UUID().uuidString)"))
+    defer { board.releaseGlobally() }
+    let adapter = SystemClipboardPasteboard(pasteboard: board, foregroundBundleID: { "test.source" })
+    let rtf = Data(#"{\rtf1\ansi Rich}"#.utf8)
+    let html = Data("<p>HTML</p>".utf8)
+    func capture(_ values: [(NSPasteboard.PasteboardType, Data)], exclusions: Set<String> = []) -> ClipboardCapture {
+        let item = NSPasteboardItem()
+        for (type, data) in values { item.setData(data, forType: type) }
+        board.clearContents()
+        _ = board.writeObjects([item])
+        return adapter.capture(exclusions: exclusions)
+    }
+    func text(_ result: ClipboardCapture, _ expected: String) throws {
+        guard case .content(let raw) = result else { Issue.record("Expected text"); return }
+        #expect(try raw.normalized().data == Data(expected.utf8))
+    }
+    try text(capture([(.rtf, rtf)]), "Rich")
+    try text(capture([(.html, html)]), "HTML")
+    try text(capture([(.rtf, rtf), (.html, html)]), "Rich")
+    try text(capture([(.string, Data("Plain".utf8)), (.rtf, rtf), (.html, html)]), "Plain")
+    guard case .content(let image) = capture([(.png, Data([1, 2])), (.html, html)]) else { Issue.record("Expected image"); return }
+    #expect(image.kind == .image)
+    guard case .skipped = capture([(.fileURL, Data("file:///tmp/example".utf8)), (.html, html)]) else { Issue.record("File URL must be excluded"); return }
+    guard case .skipped = capture([(.html, html)], exclusions: ["test.source"]) else { Issue.record("Source must be excluded"); return }
+    guard case .skipped = capture([(.html, html), (SystemClipboardPasteboard.restoredType, Data())]) else { Issue.record("Restored item must be excluded"); return }
+    guard case .rejected(.tooLarge) = capture([(.html, Data(repeating: 65, count: ClipboardRichText.maximumInputBytes + 1))]) else { Issue.record("Oversized input must be rejected"); return }
+}
+
+@Test func clipboardRichTextHTMLKeepsAttributesAndCommentsOutOfText() throws {
+    func extract(_ html: String) -> String? {
+        ClipboardRichText.html(Data(html.utf8)).flatMap { String(data: $0, encoding: .utf8) }
+    }
+    #expect(extract(#"<p title="a > b">Visible</p>"#) == "Visible")
+    #expect(extract("<p title='a > b'>Visible</p>") == "Visible")
+    #expect(extract("Before<!-- > hidden text -->After") == "BeforeAfter")
+    #expect(extract("Before<!-- unfinished") == nil)
+    #expect(extract("<script>if (1 < 2) {}</script><p>Visible</p>") == "Visible")
+    #expect(extract(#"<script>x = "<!-- <p title='";</SCRIPT ><p>Visible</p>"#) == "Visible")
+    #expect(extract("<style>a::after { content: '</styles> <' }</style>Visible") == "Visible")
+    #expect(extract("<script>if (1 < 2) {}<p>Hidden</p>") == nil)
+    #expect(extract(#"<p title="unfinished>Hidden"#) == nil)
+    #expect(extract("<p>Za&#380;&#243;&#322;&#263; &lt; &gt; &#x1F600;</p>") == "Zażółć < > 😀")
+    #expect(ClipboardRichText.rtf(Data(repeating: 65, count: ClipboardRichText.maximumInputBytes + 1)) == nil)
 }
 
 @MainActor @Test func clipboardPollingRecoversFromTransientStorageFailure() async {

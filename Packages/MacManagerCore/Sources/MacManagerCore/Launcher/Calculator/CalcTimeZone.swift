@@ -7,6 +7,16 @@ import Foundation
 enum CalcTimeZone {
     static func evaluate(_ raw: String, now: Date, calendar: Calendar) -> CalcResult? {
         guard raw.count <= 128, raw.contains(where: \.isWhitespace) else { return nil }
+        let normalized = raw.lowercased()
+        if normalized.contains(",") || normalized.contains(" and ") {
+            if let result = worldClock(normalized, now: now, calendar: calendar) { return result }
+        }
+        if normalized.contains("-") || normalized.contains("\u{2013}") || normalized.contains(" until ")
+            || normalized.contains(" to ")
+        {
+            if let result = clockRange(normalized, now: now, calendar: calendar) { return result }
+        }
+        if let result = datedMoment(normalized, now: now, calendar: calendar) { return result }
         let inputWords = raw.split(whereSeparator: \.isWhitespace)
         if let query = currentTimeQuery(inputWords.map { $0.lowercased() }) {
             return evaluate(query, now: now, calendar: calendar)
@@ -79,11 +89,17 @@ enum CalcTimeZone {
         guard let dayNote = dayOffsetNote(source, target: target, calendar: calendar) else { return nil }
         let time = clockString(source.date, zone: target, calendar: calendar)
 
+        let sourceTime = clockString(source.date, zone: source.zone, calendar: calendar)
+        let datePattern = "d MMMM yyyy"
+        let sourceText = dayNote.isEmpty ? sourceTime
+            : CalcDateFormatters.string(from: source.date, calendar: calendar, zone: source.zone, pattern: datePattern) + " " + sourceTime
+        let copy = dayNote.isEmpty ? time
+            : CalcDateFormatters.string(from: source.date, calendar: calendar, zone: target, pattern: datePattern) + " " + time
         return CalcResult(
-            expression: clockString(source.date, zone: source.zone, calendar: calendar),
+            expression: sourceText,
             sourceBadge: label(for: source.zone),
             targetBadge: label(for: target),
-            payload: .value(display: time + dayNote, copyText: time))
+            payload: .value(display: time + dayNote, copyText: copy))
     }
 
     private static func currentTimeQuery(_ words: [String]) -> String? {
@@ -110,7 +126,7 @@ enum CalcTimeZone {
     }
 
     /// Splits a trailing `+ 2h` / `- 30 min` off the zone phrase it shifts.
-    private static func splitOffset(
+    static func splitOffset(
         _ query: String
     ) -> (String, (count: Int, component: Calendar.Component)?) {
         for separator in [" + ", " - "] {
@@ -140,7 +156,7 @@ enum CalcTimeZone {
         }
     }
 
-    private struct SourceMoment {
+    struct SourceMoment {
         let date: Date
         let zone: TimeZone
     }
@@ -148,7 +164,7 @@ enum CalcTimeZone {
     private static func endsInZoneOrDuration(_ tail: String) -> Bool {
         // Folded, because the identifiers carry no accents while `zürich` and `são paulo` do.
         let folded = tail.folding(options: [.diacriticInsensitive], locale: nil)
-        if zoneIdentifier(named: folded) != nil { return true }
+        if zone(named: [folded]) != nil { return true }
         // `time in 4 hours` ends in the unit alone, so a bare unit word counts as a duration tail.
         if durationUnits.contains(folded) || parseDuration(folded, impliesHours: true) != nil {
             return true
@@ -250,7 +266,10 @@ enum CalcTimeZone {
         components.hour = clock.hour
         components.minute = clock.minute
         components.timeZone = zone
-        guard let date = source.date(from: components) else { return nil }
+        guard let anchor = source.date(from: DateComponents(year: day.year, month: day.month, day: day.day)),
+            let date = source.date(bySettingHour: clock.hour, minute: clock.minute, second: 0, of: anchor,
+                                   matchingPolicy: .strict, repeatedTimePolicy: .first, direction: .forward)
+        else { return nil }
         let resolved = source.dateComponents([.year, .month, .day, .hour, .minute], from: date)
         guard resolved.year == components.year, resolved.month == components.month,
             resolved.day == components.day, resolved.hour == components.hour,
@@ -262,7 +281,7 @@ enum CalcTimeZone {
         return SourceMoment(date: shifted, zone: zone)
     }
 
-    private static func parseClock(_ word: String) -> (hour: Int, minute: Int)? {
+    static func parseClock(_ word: String) -> (hour: Int, minute: Int)? {
         var text = word
         var meridiem: String?
         for suffix in ["am", "pm"] where text.hasSuffix(suffix) {
@@ -286,10 +305,20 @@ enum CalcTimeZone {
         return (meridiem == "pm" ? (hour % 12) + 12 : hour % 12, minute)
     }
 
-    private static func zone(named words: [String]) -> TimeZone? {
+    static func zone(named words: [String]) -> TimeZone? {
         // `são paulo` and `zürich` are how the cities are spelled; the identifiers are not.
         let phrase = words.joined(separator: " ")
             .folding(options: [.diacriticInsensitive], locale: nil)
+        if phrase.hasPrefix("utc") || phrase.hasPrefix("gmt") {
+            let suffix = phrase.dropFirst(3)
+            if suffix.isEmpty { return TimeZone(secondsFromGMT: 0) }
+            guard let sign = suffix.first, sign == "+" || sign == "-" else { return nil }
+            let components = suffix.dropFirst().split(separator: ":", omittingEmptySubsequences: false)
+            guard (1...2).contains(components.count), let hour = Int(components[0]),
+                let minute = components.count == 2 ? Int(components[1]) : 0,
+                (0...14).contains(hour), (0...59).contains(minute), hour < 14 || minute == 0 else { return nil }
+            return TimeZone(secondsFromGMT: (hour * 3600 + minute * 60) * (sign == "-" ? -1 : 1))
+        }
         return zoneIdentifier(named: phrase).flatMap(TimeZone.init(identifier:))
     }
 
@@ -447,17 +476,17 @@ enum CalcTimeZone {
     }()
 
     /// Not `localizedName`, which needs a `Locale` - banned in `Model/`.
-    private static func label(for zone: TimeZone) -> String {
+    static func label(for zone: TimeZone) -> String {
         if zone.identifier == "GMT" || zone.identifier == "UTC" { return "UTC" }
         guard let city = zone.identifier.split(separator: "/").last else { return zone.identifier }
         return city.replacingOccurrences(of: "_", with: " ")
     }
 
-    private static func clockString(_ date: Date, zone: TimeZone, calendar: Calendar) -> String {
+    static func clockString(_ date: Date, zone: TimeZone, calendar: Calendar) -> String {
         CalcDateFormatters.string(from: date, calendar: calendar, zone: zone, pattern: "jmm")
     }
 
-    private static func dayOffsetNote(
+    static func dayOffsetNote(
         _ source: SourceMoment, target: TimeZone, calendar: Calendar
     ) -> String? {
         var here = calendar

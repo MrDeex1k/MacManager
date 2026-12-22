@@ -2,6 +2,50 @@ import Foundation
 import Testing
 @testable import MacManagerCore
 
+@Test func calculatorStageSixExamples() {
+    for (query, expected) in [
+        ("5/16 inch in mm", "7.9375 mm"), ("1 1/2 cups to ml", "354.8823548 mL"),
+        ("-1 1/2 cups to ml", "-354.8823548 mL"), ("5\" to mm", "127 mm"),
+        ("1/3 to 2 dp", "0.33"), ("1.26 rounded down to 1 dp", "1.2"),
+        ("12 to nearest 5", "10"), ("0.75 as fraction", "3/4"),
+        ("30 mpg to l/100km", "7.840486111 L/100km"), ("10 km/h to min/km", "6 min/km"),
+        ("split 120 between 4", "30"), ("120 split 4 ways", "30"),
+        ("$1 + $2", "3.00 USD"), ("6.5 l/100km to mpg", "36.18685897 mpg"),
+        ("100 mi / 4 gal to l/100km", "9.408583333 L/100km"),
+        ("24.5 l / 350 km to mpg", "33.60208333 mpg"),
+        ("5' to inches", "60 in"), ("-1.21 rounded up to 1 dp", "-1.2"),
+        ("2 kg rounded down", "2 kg"), ("1.5 kg as fraction", "3/2 kg"),
+        ("1/3 to 2 decimal places", "0.33"), ("1 m to cm to 2 dp", "100 cm"),
+        ("1 / 3 split 2 to 2 dp", "0.17"), ("10 m split 2 to cm", "500 cm"),
+        ("1 / 2 inch", "0.5 in^-1"), ("5 / 2", "2.5"),
+        ("6 min/km to km/h", "10 km/h")
+    ] {
+        #expect(LocalCalculator.result(query, language: "en")?.action == .copy(expected), "Query: \(query)")
+    }
+    for query in ["0 mpg to l/100km", "1 m2 to mpg", "5 m * 4 m to mpg", "1 hz to s", "$1 to eur", "$1 + 2 eur", "1/0 inch to mm", "120 split 1.2 ways", "split 120 between 0", "1 to nearest 0", "1e400 split 2"] {
+        #expect(LocalCalculator.result(query, language: "en") == nil, "Query: \(query)")
+    }
+    #expect(LocalCalculator.result("120 split 4", language: "pl")?.subtitle == "Na osobę")
+    #expect(LocalCalculator.result("120 split 4", language: "en")?.subtitle == "Per person")
+    #expect(LocalCalculator.result("1,25 to 1 dp", language: "pl")?.action == .copy("1.3"))
+    #expect(LocalCalculator.result("max(1;2)", language: "pl")?.action == .copy("2"))
+    let split = CalcEngine.evaluate("120 split 4", now: .now, calendar: .current)
+    #expect(split?.sourceBadge == "Expression")
+    #expect(split?.targetBadge == "Per Person")
+}
+
+@Test func calculatorSplitsBeforeFormatting() {
+    for (query, expected) in [
+        ("120 split 4", "30"), ("85 + 20% split 3", "34"),
+        ("$1 / 6 split 2", "0.08 USD"), ("150 min to timespan split 2", "1 hr 15 min")
+    ] {
+        #expect(LocalCalculator.result(query, language: "en")?.action == .copy(expected), "Query: \(query)")
+    }
+    for query in ["120 split 0", "120 split 1.5", "120 split 10001", "120 split -2"] {
+        #expect(LocalCalculator.result(query, language: "en") == nil, "Query: \(query)")
+    }
+}
+
 /// Exercises both seasons to distinguish Nashville's changing UTC offset from Bali's fixed offset.
 @Test func calculatorCityAliasesUseLocalZoneInWinterAndSummer() throws {
     var calendar = Calendar(identifier: .gregorian)
@@ -93,6 +137,36 @@ import Testing
                   "10 m in cm / nonsense", "10 m in cm / (2 +)", "10 m in cm)",
                   "10 kg to lb to oz", "max(10 m in cm,)"] {
         #expect(LocalCalculator.result(query, language: "en") == nil, "Query: \(query)")
+    }
+}
+
+@Test func calculatorFuelRatiosRemainConvertibleAfterScalarArithmeticAndSplit() {
+    for (query, expected) in [
+        ("(100 mi / 4 gal) * 2 to mpg", "50 mpg"),
+        ("2 * (100 mi / 4 gal) to mpg", "50 mpg"),
+        ("(100 mi / 4 gal) / 2 to mpg", "12.5 mpg"),
+        ("100 mi / 4 gal split 2 to mpg", "12.5 mpg"),
+        ("1 / (100 mi / 4 gal) to l/100km", "9.408583333 L/100km"),
+        ("sum(100 mi / 4 gal, 100 mi / 4 gal) to mpg", "50 mpg"),
+        ("average(100 mi / 4 gal, 200 mi / 4 gal) to mpg", "37.5 mpg"),
+        ("100 mi / 4 gal + 100 mi / 4 gal to mpg", "50 mpg"),
+        ("100 mi / 4 gal + 10% to mpg", "27.5 mpg"),
+        ("-(100 mi / 4 gal) to mpg", "-25 mpg"),
+        ("abs(100 mi / 4 gal) to mpg", "25 mpg"),
+        ("round((100 mi / 4 gal), 2) to km / l", "10.62859269 km/L"),
+        ("(100 mi / 4 gal) ^ 1 to mpg", "25 mpg"),
+        ("(1 / (25 mpg)) to mpg", "25 mpg"),
+        ("25 mpg to km/l", "10.62859269 km/L"),
+        ("25 mpg to km / l", "10.62859269 km/L"),
+        ("25 mpg to l / km", "0.09408583333 L/km"),
+        ("100 mi / 4 gal to km / l", "10.62859269 km/L"),
+        ("100 mi / gal to mpg", "100 mpg")
+    ] {
+        #expect(LocalCalculator.result(query, language: "en")?.action == .copy(expected), "Query: \(query)")
+    }
+    for query in ["(5 m * 4 m) / 2 to mpg", "2 * (5 m * 4 m) to l/100km", "1 / (5 m2) to mpg",
+                  "sum(5 m2, 100 mi / 4 gal) to mpg", "count(100 mi / 4 gal) to mpg", "25 mpg to m2"] {
+        #expect(LocalCalculator.result(query, language: "en") == nil)
     }
 }
 

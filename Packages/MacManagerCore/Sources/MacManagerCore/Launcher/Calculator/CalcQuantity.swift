@@ -40,7 +40,7 @@ enum CalcQuantity {
                 targetBadge: "Boolean", payload: .value(display: text, copyText: text))
         }
 
-        if parser.usedCurrency && !parser.usedCurrencyRate {
+        if parser.currencyCodes.count > 1 && !parser.usedCurrencyRate {
             guard let rates else {
                 return CalcResult(
                     expression: query,

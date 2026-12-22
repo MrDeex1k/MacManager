@@ -230,8 +230,9 @@ int32_t mm_smc_read_number_cached(uint32_t connection, uint32_t key, MMSMCKeyInf
     request.info = (MMKeyInfo){info->length, info->type, info->attributes};
     request.command = 5; // Read only; never expose SMC write commands
     int32_t status = mm_smc_call(connection, &request, &response);
-    if (!status) status = mm_smc_decode_number(info->type, response.bytes, info->length, value);
-    if (status) info->length = 0; // Rediscover metadata after a failed read.
+    if (status) return status; // The key exists; its metadata stays set to mark a transient failure.
+    status = mm_smc_decode_number(info->type, response.bytes, info->length, value);
+    if (status) info->length = 0; // The value cannot be used in this format.
     return status;
 }
 

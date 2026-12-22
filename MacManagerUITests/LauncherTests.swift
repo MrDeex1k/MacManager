@@ -209,6 +209,34 @@ final class LauncherTests: AppUITestSupport {
     }
 
     @MainActor
+    func testExpandedCalculatorCopiesResultsAcrossAllThreeStages() throws {
+        let board = NSPasteboard(name: .init("MacManagerLauncherTests-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let app = launch(reset: true, launcherPasteboardName: board.name.rawValue)
+        defer { app.terminate() }
+        app.typeKey(",", modifierFlags: .command)
+        for (query, title, copied) in [
+            ("5/16 inch in mm", "7.9375", "7.9375 mm"),
+            ("$1 / 6 split 2", "0.08", "0.08 USD"),
+            ("days between 2024-02-28 and 2024-03-01", "2 days", "2 days"),
+            ("median(1,3,2)", "2", "2"),
+            ("compound 1000 at 5% for 2 years", "1,102.5", "1102.5")
+        ] {
+            board.clearContents()
+            app.buttons["launcher.open"].click()
+            let field = app.textFields["launcher.search"]
+            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            field.typeText(query)
+            let result = app.buttons["launcher.result.calculator:result"]
+            let ready = NSPredicate { _, _ in result.exists && result.label.contains(title) }
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: app)], timeout: 5), .completed, query)
+            app.typeKey(.return, modifierFlags: [])
+            XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+            XCTAssertEqual(board.string(forType: .string), copied, query)
+        }
+    }
+
+    @MainActor
     func testLauncherRestoresSearchFocusAfterMenuAndCustomization() throws {
         let app = launch(reset: true)
         defer { app.terminate() }

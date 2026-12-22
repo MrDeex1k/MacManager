@@ -166,9 +166,10 @@ struct CalcExpressionParser {
         let direction = op == .add ? 1.0 : -1.0
         if right.isPercent {
             let output = left.effective * (1 + direction * right.amount / 100)
-            return CalcValue(amount: output, kind: left.kind)
+            return CalcValue(amount: output, kind: left.kind, isFuelRatio: left.isFuelRatio)
         }
 
+        let isFuelRatio = left.measuresFuel && right.measuresFuel
         switch (left.kind, right.kind) {
         case (.scalar, .scalar):
             return CalcValue(
@@ -188,11 +189,11 @@ struct CalcExpressionParser {
                     return nil
                 }
                 return CalcValue(
-                    amount: left.amount + direction * converted, kind: .unit(lhs))
+                    amount: left.amount + direction * converted, kind: .unit(lhs), isFuelRatio: isFuelRatio)
             }
             guard let converted = convertedMeasurement(left.amount, from: lhs, to: rhs) else { return nil }
             return CalcValue(
-                amount: converted + direction * right.amount, kind: .unit(rhs))
+                amount: converted + direction * right.amount, kind: .unit(rhs), isFuelRatio: isFuelRatio)
         case (.currency(let lhs), .currency(let rhs)):
             if implicit {
                 guard let converted = convertedCurrency(right.amount, from: rhs, to: lhs)
@@ -216,11 +217,13 @@ struct CalcExpressionParser {
         case (.unit, .scalar), (.currency, .scalar):
             guard !implicit else { return nil }
             return CalcValue(
-                amount: left.amount + direction * right.effective, kind: left.kind)
+                amount: left.amount + direction * right.effective, kind: left.kind,
+                isFuelRatio: left.isFuelRatio)
         case (.scalar, .unit), (.scalar, .currency):
             guard !implicit else { return nil }
             return CalcValue(
-                amount: left.effective + direction * right.amount, kind: right.kind)
+                amount: left.effective + direction * right.amount, kind: right.kind,
+                isFuelRatio: right.isFuelRatio)
         }
     }
 
@@ -231,11 +234,13 @@ struct CalcExpressionParser {
         case (.scalar, .scalar):
             return CalcValue(amount: left.effective * right.effective, kind: .scalar)
         case (.scalar, _):
-            return CalcValue(
-                amount: left.effective * right.effective, kind: right.kind)
+            var result = CalcValue(amount: left.effective * right.effective, kind: right.kind)
+            result.isFuelRatio = right.isFuelRatio
+            return result
         case (_, .scalar):
-            return CalcValue(
-                amount: left.effective * right.effective, kind: left.kind)
+            var result = CalcValue(amount: left.effective * right.effective, kind: left.kind)
+            result.isFuelRatio = left.isFuelRatio
+            return result
         case (.unit, .unit), (.unit, .currency), (.currency, .unit):
             return combine(left, right, dividing: false)
         default:
@@ -251,18 +256,24 @@ struct CalcExpressionParser {
         case (.scalar, .scalar):
             return finiteDivision(left.effective, right.effective, kind: .scalar)
         case (.unit, .scalar), (.currency, .scalar):
-            return finiteDivision(left.effective, right.effective, kind: left.kind)
+            var result = finiteDivision(left.effective, right.effective, kind: left.kind)
+            result?.isFuelRatio = left.isFuelRatio
+            return result
         case (.scalar, .unit), (.scalar, .currency):
             guard let unit = arithmeticUnit(right.kind), let inverted = CalcUnitExpression.power(unit, -1),
                 let dimension = inverted.dimension
             else { return nil }
             if inverted.currency != nil { usedCurrencyRate = true }
-            return derived(
+            var result = derived(
                 left.effective / (right.effective * unit.factor), dimension: dimension,
                 unit: CalcUnits.baseUnits[dimension] ?? inverted)
+            result?.isFuelRatio = right.measuresFuel
+            return result
         case (.unit(let lhs), .unit(let rhs)):
             if !lhs.isCompatible(with: rhs) || lhs.currency != nil || rhs.currency != nil {
-                return combine(left, right, dividing: true)
+                var result = combine(left, right, dividing: true)
+                result?.isFuelRatio = Set([lhs.category, rhs.category]) == [.volume, .length]
+                return result
             }
             guard lhs.category != .temperature else {
                 return fail("Division of temperature values is not supported.")
@@ -342,6 +353,7 @@ struct CalcExpressionParser {
         case .scalar:
             return derived(pow(value.effective, exponent), dimension: .scalar)
         case .unit(let unit):
+            guard exponent != 1 else { return value }
             guard let dimension = unit.dimension else { return nil }
             let raised = dimension.raised(to: exponent)
             return derived(
@@ -378,6 +390,7 @@ struct CalcExpressionParser {
                     let combined = CalcUnitExpression.combine(unit, next.unit, dividing: op == .divide)
                 else { return value }
                 value.kind = .unit(combined)
+                value.isFuelRatio = false
                 if combined.currency != nil { usedCurrencyRate = true }
                 dimensionCount += 1
                 position = next.end
@@ -418,7 +431,8 @@ struct CalcExpressionParser {
             position += 1
             guard let value = parseExpression(minBindingPower: Self.unaryBindingPower), !value.isBoolean
             else { return nil }
-            return CalcValue(amount: -value.amount, kind: value.kind, isPercent: value.isPercent)
+            return CalcValue(amount: -value.amount, kind: value.kind, isPercent: value.isPercent,
+                isFuelRatio: value.isFuelRatio)
         case .op(.add):
             position += 1
             guard let value = parseExpression(minBindingPower: Self.unaryBindingPower), !value.isBoolean
@@ -472,7 +486,8 @@ struct CalcExpressionParser {
                         amount: argument.amount < 0 ? -result.amount : result.amount, kind: result.kind)
                 }
                 if ["abs", "floor", "ceil", "round", "trunc"].contains(name) {
-                    return CalcValue(amount: function(argument.amount), kind: argument.kind)
+                    return CalcValue(
+                        amount: function(argument.amount), kind: argument.kind, isFuelRatio: argument.isFuelRatio)
                 }
                 return nil
             }
@@ -524,6 +539,11 @@ struct CalcExpressionParser {
         }
         operationCount += 1
         let first = values[0]
+        // A deviation is a difference, not an absolute temperature. Until delta
+        // temperature units exist, reject these rather than apply affine offsets
+        // when the result is subsequently converted (e.g. Celsius to Fahrenheit).
+        if name == "stddev" || name == "samplestddev",
+           case .unit(let unit) = first.kind, unit.category == .temperature { return nil }
         let keepsUnit = CalcMath.measurements.contains(name)
         var amounts: [Double] = []
         for (index, value) in values.enumerated() {
@@ -539,7 +559,10 @@ struct CalcExpressionParser {
             }
         }
         guard let result = CalcMath.evaluate(name, amounts) else { return nil }
-        return CalcValue(amount: result, kind: keepsUnit ? first.kind : .scalar)
+        guard keepsUnit, name != "count" else { return CalcValue(amount: result, kind: .scalar) }
+        // The second argument of `round` is a number of places, not a measurement.
+        let measured = name == "round" ? values.prefix(1) : values[...]
+        return CalcValue(amount: result, kind: first.kind, isFuelRatio: measured.allSatisfy(\.measuresFuel))
     }
 
     private mutating func parseGrouped() -> CalcValue? {
@@ -622,6 +645,20 @@ struct CalcExpressionParser {
             return nil
         case .unit(let from):
             if let to = CalcUnits.byName[targetName] ?? compoundTarget(targetName) {
+                if value.measuresFuel, to.isFuelRatio,
+                    let fromDimension = from.dimension, let toDimension = to.dimension {
+                    if fromDimension == toDimension {
+                        return CalcValue(amount: CalcQuantity.convertUnit(value.effective, from: from, to: to), kind: .unit(to))
+                    }
+                    if fromDimension.adding(toDimension) == .scalar {
+                        guard let output = CalcUnits.reciprocalValue(value.effective, from: from, to: to) else { return nil }
+                        return CalcValue(amount: output, kind: .unit(to))
+                    }
+                }
+                if CalcUnits.reciprocal(from, to) {
+                    guard let output = CalcUnits.reciprocalValue(value.effective, from: from, to: to) else { return nil }
+                    return CalcValue(amount: output, kind: .unit(to))
+                }
                 guard from.isCompatible(with: to) else {
                     return fail(
                         "Cannot convert \(from.category.displayName) to \(to.category.displayName).")
@@ -676,6 +713,7 @@ struct CalcExpressionParser {
     private mutating func convertedCurrency(
         _ amount: Double, from: CurrencyDef, to: CurrencyDef
     ) -> Double? {
+        if from == to { return amount }
         recordCurrency(from.code)
         recordCurrency(to.code)
         guard let rates else {

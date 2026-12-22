@@ -197,9 +197,10 @@ describe the origin of the work).
    END OF TERMS AND CONDITIONS
 
 
-Stats GPU sensor key mapping
-Source: https://github.com/exelban/stats/blob/a9bf99866eac97d62e8952c058961f6c5e51bc67/Modules/Sensors/values.swift
-Adaptation: M4 Pro GPU key list only; sampling, aggregation and UI are implemented independently.
+Stats CPU and GPU sensor key mappings
+Source: https://github.com/exelban/stats/blob/4a19950ecb3f60db2bffc261fe459f8f63a54224/Modules/Sensors/values.swift
+Variants: https://github.com/exelban/stats/blob/4a19950ecb3f60db2bffc261fe459f8f63a54224/Kit/plugins/SystemKit.swift
+Adaptation: CPU and GPU key lists from Modules/Sensors/values.swift and variants from Kit/plugins/SystemKit.swift at revision 4a19950ecb3f60db2bffc261fe459f8f63a54224; sampling, aggregation and UI are implemented independently.
 
 MIT License
 
@@ -225,6 +226,10 @@ SOFTWARE.
 
 
 Tinycast launcher adaptations
+Staged clipboard image handling is inspired by Tinycast commit d153da1570.
+Copyright (C) 2026 Abue Ammar. AGPL-3.0-or-later; used under version 3.
+Source: https://github.com/abue-ammar/tinycast/commit/d153da1570
+Mac Manager validates path boundaries and symlinks and does not store file history.
 Source: https://github.com/abue-ammar/tinycast/tree/c5cff8cbb9b7e12ac75c058da9573045c76029b7
 Copyright (C) 2026 Abue Ammar. AGPL-3.0-or-later, used under version 3.
 
@@ -996,8 +1001,39 @@ and https://github.com/abue-ammar/tinycast/commit/06f3bc75c7
 Adapted bare units after division and conversion scopes in expressions and function arguments.
 Local adaptation preserves offline evaluation and adds regression tests. No currency feed or fuel-unit catalog was imported.
 
+Tinycast calculator amounts and conversions
+Copyright (C) 2026 Abue Ammar. AGPL-3.0-or-later; used under AGPL-3.0.
+CalcSplit.swift, CalcUnits.swift, CalcValue.swift and CalcExpressionParser.swift adapt the
+corresponding files in Tinycast/Features/Calculator/Model at
+https://github.com/abue-ammar/tinycast/commit/2008ba93c114a594c20b5d72d3ffae8a2a26c0a6
+CalcTokenizer.swift and CalcRounding.swift adapt the corresponding files in that directory at
+https://github.com/abue-ammar/tinycast/commit/6bf543fc6e2d7b4ef00726fcc4c492e471d116e6
+
+Tinycast calculator dates and zones
+Copyright (C) 2026 Abue Ammar. AGPL-3.0-or-later; used under AGPL-3.0.
+CalcDateTime.swift, CalcDateFacts.swift and CalcZoneSchedule.swift adapt the corresponding files in
+Tinycast/Features/Calculator/Model at https://github.com/abue-ammar/tinycast/commit/2008ba93c114a594c20b5d72d3ffae8a2a26c0a6
+CalcDateSpan.swift adapts Tinycast/Features/Calculator/Model/CalcDateTime.swift at
+https://github.com/abue-ammar/tinycast/commit/6bf543fc6e2d7b4ef00726fcc4c492e471d116e6
+
+Tinycast calculator statistics, language and finance
+Copyright (C) 2026 Abue Ammar. AGPL-3.0-or-later; used under AGPL-3.0.
+CalcLanguage.swift adapts CalcQuestion.swift and CalcStatistics.swift; CalcMixedUnits.swift and
+CalcFinance.swift adapt the corresponding files in Tinycast/Features/Calculator/Model at
+https://github.com/abue-ammar/tinycast/commit/6bf543fc6e2d7b4ef00726fcc4c492e471d116e6
+
 Scroll Reverser local source identification adaptation (2026-10-28)
 Source: https://github.com/pilotmoon/Scroll-Reverser/commit/04c167575dec79d2d17bf83948b60b8045aa6720
 Copyright 2011 Nicholas Moore. Apache License 2.0 (full text above).
 Inspired by HID sender lookup, IORegistry scroll acceleration properties and trackpad driver classification.
 Local changes: optional runtime SPI, bounded asynchronous lookup/cache and gesture fallback, including mouse-driver events without HID metadata. No device names, serial numbers, persistent profiles or Universal Control HID client were imported.
+
+Tinycast rich-text clipboard inspiration (2026-11-13)
+Source: https://github.com/abue-ammar/tinycast/commit/7588828a3b4e3d128dd2de00b698f0c4a7ac590a
+Copyright (C) 2026 Abue Ammar. AGPL-3.0-or-later, used under version 3.
+Representation precedence and HTML input limit inspired by Tinycast. Mac Manager
+uses its own offline HTML extraction, bounds RTF input, and stores plain text
+through its existing encrypted clipboard flow.
+
+Executable identity decision adapted from Scroll Reverser commit 1ddb2f52e85ded8f994bca7cd95979c86586a55b.
+Copyright 2011 Nicholas Moore. Apache License 2.0 (full text above).

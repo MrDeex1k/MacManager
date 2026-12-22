@@ -183,7 +183,7 @@ public final class ClipboardService {
                     self.currentKeyAvailable = true
                     self.failure = self.captureWriteFailed ? .storage : nil
                 } catch {
-                    guard token == self.generation, !(error is CancellationError) else { return }
+                    guard token == self.generation, !(error is CancellationError), !(error is ClipboardStagedFile.Skipped) else { return }
                     let failure = error as? ClipboardFailure ?? .storage
                     if failure == .storage { self.captureWriteFailed = true }
                     if failure == .keyUnavailable { self.currentKeyAvailable = false }

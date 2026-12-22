@@ -15,10 +15,13 @@ public struct ClipboardRawContent: Sendable {
     public let kind: ClipboardKind
     public let data: Data
     public let sourceBundleID: String?
+    var stagedFile: ClipboardStagedFile?
     public init(kind: ClipboardKind, data: Data, sourceBundleID: String? = nil) {
-        self.kind = kind; self.data = data; self.sourceBundleID = sourceBundleID
+        self.kind = kind; self.data = data; self.sourceBundleID = sourceBundleID; self.stagedFile = nil
     }
     public func normalized() throws -> ClipboardContent {
+        try Task.checkCancellation()
+        if let stagedFile, !stagedFile.isEligible() { throw ClipboardStagedFile.Skipped() }
         try Task.checkCancellation()
         let signposter = OSSignposter(subsystem: "dev.macmanager.MacManager", category: "PointsOfInterest")
         let interval = signposter.beginInterval("ClipboardNormalize", id: signposter.makeSignpostID())
@@ -116,7 +119,7 @@ public final class SystemClipboardPasteboard: ClipboardPasteboard {
         guard foreground.map(exclusions.contains) != true,
               let items = pasteboard.pasteboardItems, items.count == 1, let item = items.first else { return .skipped }
         let types = Set(item.types.map(\.rawValue))
-        guard !types.contains(Self.restoredType.rawValue), !types.contains(NSPasteboard.PasteboardType.fileURL.rawValue),
+        guard !types.contains(Self.restoredType.rawValue),
               !ClipboardPrivacy.shouldSkip(types: types, declaredSource: nil, foregroundSource: foreground, exclusions: exclusions) else {
             return .skipped
         }
@@ -125,22 +128,41 @@ public final class SystemClipboardPasteboard: ClipboardPasteboard {
             return .skipped
         }
         let source = declared?.isEmpty == false ? declared : foreground
+        let hasFile = types.contains(NSPasteboard.PasteboardType.fileURL.rawValue)
+        let imageType: NSPasteboard.PasteboardType? = item.types.contains(.png) ? .png : (item.types.contains(.tiff) ? .tiff : nil)
+        var stagedFile: ClipboardStagedFile?
+        if hasFile {
+            guard foreground != "com.apple.finder", declared != "com.apple.finder", imageType != nil,
+                  let fileURL = item.string(forType: .fileURL) else { return .skipped }
+            stagedFile = ClipboardStagedFile(urlString: fileURL, foregroundBundleID: foreground)
+        }
         let kind: ClipboardKind
         let data: Data
-        if let text = item.data(forType: .string), !text.isEmpty {
+        if !hasFile, let text = item.data(forType: .string), !text.isEmpty {
             kind = .text
             guard text.count <= ClipboardContent.maximumTextBytes else { return .rejected(.tooLarge) }
             data = text
-        } else if item.types.contains(.png) || item.types.contains(.tiff) {
+        } else if let imageType {
             kind = .image
-            guard let image = item.data(forType: item.types.contains(.png) ? .png : .tiff) else { return .skipped }
+            guard let image = item.data(forType: imageType), !image.isEmpty else { return .skipped }
             guard image.count <= 40_000_000 else { return .rejected(.tooLarge) }
             data = image
+        } else if item.types.contains(.rtf) || item.types.contains(.html) {
+            kind = .text
+            let type: NSPasteboard.PasteboardType = item.types.contains(.rtf) ? .rtf : .html
+            guard let input = item.data(forType: type) else { return .skipped }
+            guard input.count <= ClipboardRichText.maximumInputBytes else { return .rejected(.tooLarge) }
+            let converted = type == .rtf ? ClipboardRichText.rtf(input) : ClipboardRichText.html(input)
+            guard count == pasteboard.changeCount else { return .changedDuringRead }
+            guard let converted else { return .skipped }
+            data = converted
         } else {
             return .skipped
         }
         guard count == pasteboard.changeCount else { return .changedDuringRead }
-        return .content(ClipboardRawContent(kind: kind, data: data, sourceBundleID: source))
+        var raw = ClipboardRawContent(kind: kind, data: data, sourceBundleID: source)
+        raw.stagedFile = stagedFile
+        return .content(raw)
     }
     public func restore(_ content: ClipboardRestoredContent) throws {
         try LocalClipboardWriter(pasteboard: pasteboard).write(content, history: .excludeFromHistory)

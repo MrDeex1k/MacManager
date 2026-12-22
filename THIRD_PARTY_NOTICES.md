@@ -12,11 +12,15 @@ Pełne NOTICE oraz LICENSE są w [ThirdPartyNotices.txt](MacManager/Resources/Th
 
 Rozpoznawanie lokalnego źródła przewijania z 2026-10-28 inspirowane Scroll Reverser [04c167575d](https://github.com/pilotmoon/Scroll-Reverser/commit/04c167575dec79d2d17bf83948b60b8045aa6720): identyfikator nadawcy HID, właściwość przyspieszenia przewijania i klasa sterownika trackpada w IORegistry. Apache-2.0, Copyright 2011 Nicholas Moore. Własna adaptacja C/Swift: opcjonalne symbole rozwiązywane w runtime, ograniczone asynchroniczne odczyty i cache tylko w pamięci, fallback do dotychczasowej heurystyki także dla zdarzeń odtwarzanych przez sterowniki myszy bez identyfikatora HID. Nie przejęto tabel urządzeń, trwałych identyfikatorów ani prywatnego klienta Universal Control.
 
-## Stats: katalog czujników GPU
+Decyzja o tożsamości pliku wykonywalnego jest adaptacją [1ddb2f52e8](https://github.com/pilotmoon/Scroll-Reverser/commit/1ddb2f52e85ded8f994bca7cd95979c86586a55b), Copyright 2011 Nicholas Moore, Apache-2.0.
 
-Lista kluczy GPU dla M4 Pro w SensorCatalog.swift pochodzi z [Stats](https://github.com/exelban/stats/blob/a9bf99866eac97d62e8952c058961f6c5e51bc67/Modules/Sensors/values.swift), rewizja `a9bf99866eac97d62e8952c058961f6c5e51bc67`, MIT, Copyright (c) 2019 Serhiy Mytrovtsiy. Własna implementacja odczytu i UI; nie przejęto sterowania wentylatorami. Tekst MIT dołączono do ThirdPartyNotices.txt w aplikacji.
+## Stats: katalog czujników CPU i GPU
+
+Mapowania kluczy w SensorCatalog.swift pochodzą z [Modules/Sensors/values.swift](https://github.com/exelban/stats/blob/4a19950ecb3f60db2bffc261fe459f8f63a54224/Modules/Sensors/values.swift) i wariantów w [Kit/plugins/SystemKit.swift](https://github.com/exelban/stats/blob/4a19950ecb3f60db2bffc261fe459f8f63a54224/Kit/plugins/SystemKit.swift), rewizja `4a19950ecb3f60db2bffc261fe459f8f63a54224`, MIT, Copyright (c) 2019 Serhiy Mytrovtsiy. Odczyt i UI są własną implementacją. Tekst MIT dołączono do ThirdPartyNotices.txt w aplikacji.
 
 ## Tinycast: lokalny launcher
+
+Obsługa obrazów ze schowka obok tymczasowych plików w kontenerze aplikacji jest inspirowana zmianą Tinycast [d153da1570](https://github.com/abue-ammar/tinycast/commit/d153da1570). Copyright (C) 2026 Abue Ammar, AGPL-3.0-or-later; użyto na warunkach wersji 3. Lokalna implementacja sprawdza granice ścieżek i symlinki oraz nie zapisuje historii plików.
 
 Źródło: [abue-ammar/tinycast](https://github.com/abue-ammar/tinycast/tree/c5cff8cbb9b7e12ac75c058da9573045c76029b7), rewizja `c5cff8cbb9b7e12ac75c058da9573045c76029b7`. Copyright (C) 2026 Abue Ammar. AGPL-3.0-or-later; adaptacja korzysta z wersji 3.
 
@@ -39,3 +43,13 @@ Adaptacje z 2026-10-12: sortowanie kopii aplikacji według wersji z TinyCast `42
 Fokus z 2026-10-12: zasada przywrócenia pola wyszukiwania po zamknięciu menu pochodzi z TinyCast `62abccdfc6cc06df7fc027099a4defe551386a88`, RootPaletteView.closeMenus. Własna implementacja w LauncherView.swift i LauncherController.swift używa lokalnego menu AppKit, sygnału zamknięcia popovera, tokenu prezentacji oraz ochrony kursora i IME. Nie przeniesiono infrastruktury paneli menu TinyCast.
 
 Adaptacje kalkulatora z 2026-10-28: jednostka bez liczby po dzieleniu na podstawie Tinycast `1c3c2572e6`, konwersje w trakcie wyrażeń i w argumentach funkcji na podstawie `06f3bc75c7`. Źródła: https://github.com/abue-ammar/tinycast/commit/1c3c2572e6 oraz https://github.com/abue-ammar/tinycast/commit/06f3bc75c7. Copyright (C) 2026 Abue Ammar, AGPL-3.0-or-later; użyto na warunkach wersji 3. Zachowano lokalne obliczenia bez pobierania kursów i dodano testy regresji.
+
+Inspiracja schowka z 2026-11-13: kolejność tekst, obraz, RTF, HTML oraz limit wejścia HTML na podstawie [Tinycast 7588828a3b](https://github.com/abue-ammar/tinycast/commit/7588828a3b4e3d128dd2de00b698f0c4a7ac590a). Copyright (C) 2026 Abue Ammar, AGPL-3.0-or-later, użyto na warunkach wersji 3. Własna konwersja HTML działa offline, a RTF ma także ograniczony rozmiar wejściowy. Dane trafiają do istniejącego szyfrowanego magazynu tekstu.
+
+Dzielenie kwot: `CalcSplit.swift` zaadaptowano z `Tinycast/Features/Calculator/Model/CalcSplit.swift` w rewizji https://github.com/abue-ammar/tinycast/commit/2008ba93c114a594c20b5d72d3ffae8a2a26c0a6. Copyright (C) 2026 Abue Ammar, AGPL-3.0-or-later; użyto na warunkach wersji 3.
+
+Ułamki i zaokrąglanie: `CalcTokenizer.swift` i `CalcRounding.swift` zaadaptowano z plików o tych samych nazwach w `Tinycast/Features/Calculator/Model/` w rewizji https://github.com/abue-ammar/tinycast/commit/6bf543fc6e2d7b4ef00726fcc4c492e471d116e6. Konwersje odwrotne: `CalcUnits.swift`, `CalcValue.swift` i `CalcExpressionParser.swift` zaadaptowano z odpowiednich plików w tym katalogu w rewizji https://github.com/abue-ammar/tinycast/commit/2008ba93c114a594c20b5d72d3ffae8a2a26c0a6. Copyright (C) 2026 Abue Ammar, AGPL-3.0-or-later; użyto na warunkach wersji 3.
+
+Daty i strefy: `CalcDateTime.swift`, `CalcDateFacts.swift` oraz `CalcZoneSchedule.swift` zaadaptowano z plików o tych samych nazwach w `Tinycast/Features/Calculator/Model/` w rewizji https://github.com/abue-ammar/tinycast/commit/2008ba93c114a594c20b5d72d3ffae8a2a26c0a6. `CalcDateSpan.swift` zaadaptowano z `Tinycast/Features/Calculator/Model/CalcDateTime.swift` w rewizji https://github.com/abue-ammar/tinycast/commit/6bf543fc6e2d7b4ef00726fcc4c492e471d116e6. Copyright (C) 2026 Abue Ammar, AGPL-3.0-or-later; użyto na warunkach wersji 3.
+
+Statystyka, język i finanse: `CalcLanguage.swift` na podstawie `Tinycast/Features/Calculator/Model/CalcQuestion.swift` i `CalcStatistics.swift`, `CalcMixedUnits.swift` oraz `CalcFinance.swift` z odpowiednich plików w tym katalogu, rewizja https://github.com/abue-ammar/tinycast/commit/6bf543fc6e2d7b4ef00726fcc4c492e471d116e6. Copyright (C) 2026 Abue Ammar, AGPL-3.0-or-later; użyto na warunkach wersji 3.

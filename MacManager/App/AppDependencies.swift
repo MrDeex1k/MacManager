@@ -43,20 +43,26 @@ extension AppDependencies {
         let musicAdapter: any MusicPlayerAdapter
         let podcastAdapter: any MusicPlayerAdapter
         let scrollDriver: any ScrollDriving
+        let executableWatcher: any ExecutableWatching
         #if DEBUG
         if testing {
             musicAdapter = FixtureAppleMusicAdapter(arguments: arguments)
             podcastAdapter = FixturePodcastsAdapter(arguments: arguments)
             scrollDriver = TestScrollDriver()
+            executableWatcher = FixtureExecutableWatcher()
         } else {
             musicAdapter = AppleMusicAdapter()
             podcastAdapter = ApplePodcastsAdapter(artworkAccess: artworkAccess)
-            scrollDriver = ScrollDriver()
+            let watcher = ExecutableWatcher()
+            executableWatcher = watcher
+            scrollDriver = ScrollDriver(watcher: watcher)
         }
         #else
         musicAdapter = AppleMusicAdapter()
         podcastAdapter = ApplePodcastsAdapter(artworkAccess: artworkAccess)
-        scrollDriver = ScrollDriver()
+        let watcher = ExecutableWatcher()
+        executableWatcher = watcher
+        scrollDriver = ScrollDriver(watcher: watcher)
         #endif
         island = IslandCoordinator(preferences: preferences)
         music = MusicService(adapter: musicAdapter)
@@ -93,7 +99,7 @@ extension AppDependencies {
             })
         var participants: [any ApplicationLifecycleParticipant] = [
             SystemSessionMonitor.shared, EnergyController(policy: energy), runtimePreferences, dock, loginItem, clipboardController,
-            launcher, island, ScrollController(service: scroll, diagnostics: diagnostics)
+            launcher, island, ScrollController(service: scroll, diagnostics: diagnostics, watcher: executableWatcher)
         ]
         if !testing {
             participants += [MusicController(service: music, source: .music), MusicController(service: podcasts, source: .podcast),

@@ -14,6 +14,13 @@ struct CalcValue {
     var kind: Kind
     var isPercent = false
     var isBoolean = false
+    var isFuelRatio = false
+
+    /// Whether the value is known to be fuel use rather than an area of the same dimension.
+    var measuresFuel: Bool {
+        if case .unit(let unit) = kind { return isFuelRatio || unit.isFuelRatio }
+        return false
+    }
 
     var effective: Double {
         isPercent ? amount / 100 : amount
