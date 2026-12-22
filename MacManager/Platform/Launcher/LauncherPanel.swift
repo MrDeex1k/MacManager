@@ -13,11 +13,11 @@ import AppKit
     var onSubmit: (() -> Void)?
     var onResign: (() -> Void)?
     init() {
-        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView], backing: .buffered, defer: false)
+        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         identifier = .init("launcher.panel"); title = "Mac Manager Launcher"
         isFloatingPanel = true; level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        isOpaque = false; backgroundColor = .clear; hasShadow = true
+        isOpaque = false; backgroundColor = .clear; hasShadow = false
         isReleasedWhenClosed = false; hidesOnDeactivate = false
         appearance = NSAppearance(named: .darkAqua)
     }
