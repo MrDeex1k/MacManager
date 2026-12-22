@@ -25,6 +25,11 @@ public final class ClipboardService {
     public private(set) var access: ClipboardAccess = .needsPermission
     public private(set) var suspended = false
     public private(set) var failure: ClipboardFailure?
+    private var captureWriteFailed = false
+    /// False while new copies cannot be stored because the current key is unavailable. Kept
+    /// apart from `failure`, which other operations replace, and cleared only by a load or
+    /// insert that obtained the current key.
+    private var currentKeyAvailable = true
     public private(set) var databaseBytes = 0
     public private(set) var restoredID: UUID?
     public var status: ClipboardStatus {
@@ -33,7 +38,7 @@ public final class ClipboardService {
         if preferences.paused { return .paused }
         if access == .denied { return .denied }
         if access == .needsPermission { return .needsPermission }
-        if failure == .storage || failure == .keyUnavailable { return .unavailable }
+        if captureWriteFailed || !currentKeyAvailable || failure == .storage || failure == .keyUnavailable { return .unavailable }
         return .recording
     }
     @ObservationIgnored private var oldestEntryDate: Date?
@@ -138,7 +143,8 @@ public final class ClipboardService {
         }
         expireEntries()
         guard preferences.enabled, !preferences.paused, access == .allowed,
-              captureTask == nil, failure != .keyUnavailable, failure != .storage else { return }
+              captureTask == nil, currentKeyAvailable, failure != .keyUnavailable,
+              failure != .storage || captureWriteFailed else { return }
         let count = pasteboard.changeCount
         guard count != lastChangeCount else { return }
         lastChangeCount = count
@@ -173,10 +179,15 @@ public final class ClipboardService {
                     if change.inserted != nil || !change.removed.isEmpty { self.entries = entries }
                     self.expireEntries()
                     self.databaseBytes = change.databaseBytes
-                    self.failure = nil
+                    if change.inserted != nil { self.captureWriteFailed = false }
+                    self.currentKeyAvailable = true
+                    self.failure = self.captureWriteFailed ? .storage : nil
                 } catch {
                     guard token == self.generation, !(error is CancellationError), !(error is ClipboardStagedFile.Skipped) else { return }
-                    self.failure = error as? ClipboardFailure ?? .storage
+                    let failure = error as? ClipboardFailure ?? .storage
+                    if failure == .storage { self.captureWriteFailed = true }
+                    if failure == .keyUnavailable { self.currentKeyAvailable = false }
+                    self.failure = failure
                 }
             }
         }
@@ -184,7 +195,15 @@ public final class ClipboardService {
 
     /// Permission/storage failures need only a slow retry, not capture-frequency polling.
     public var pollingSeconds: Double {
-        access == .allowed && failure != .keyUnavailable && failure != .storage ? 0.5 : 5
+        access == .allowed && !captureWriteFailed && currentKeyAvailable && failure != .keyUnavailable && failure != .storage ? 0.5 : 5
+    }
+
+    /// The controller calls this at the slow polling cadence after a storage failure.
+    public func retryCaptureStorage() async {
+        guard running, !suspended, preferences.enabled, !preferences.paused, access == .allowed,
+              captureTask == nil, refreshTask == nil,
+              !currentKeyAvailable || failure == .keyUnavailable || (failure == .storage && !captureWriteFailed) else { return }
+        await refresh()
     }
 
     public func nextMaintenanceDate() async throws -> Date? {
@@ -227,12 +246,17 @@ public final class ClipboardService {
             guard running, !suspended, token == generation, request == refreshID, !Task.isCancelled else { return }
             entries = library.entries; databaseBytes = library.databaseBytes
             expireEntries()
-            if failure == .keyUnavailable || failure == .storage { failure = nil }
+            if failure == .keyUnavailable || (failure == .storage && !captureWriteFailed) { failure = nil }
+            // Older history is readable, but new copies need the current key. Capture stays
+            // stopped and the slow storage retry reloads until the key becomes available.
+            currentKeyAvailable = library.currentKeyAvailable
+            if !library.currentKeyAvailable { failure = .keyUnavailable }
         } catch {
             guard running, !suspended, token == generation, request == refreshID,
                   !Task.isCancelled, !(error is CancellationError) else { return }
             entries = []
             failure = error as? ClipboardFailure ?? .storage
+            if failure == .keyUnavailable { currentKeyAvailable = false }
         }
     }
 
@@ -298,7 +322,9 @@ public final class ClipboardService {
             try pasteboard.restore(content)
             lastChangeCount = pasteboard.changeCount
             restoredID = id
-            failure = nil
+            // Restoring older history uses only the legacy key and says nothing about the
+            // current one, so its unavailability stays reported.
+            failure = currentKeyAvailable ? nil : .keyUnavailable
             return true
         } catch {
             if token == generation, !Task.isCancelled, !(error is CancellationError) {
@@ -314,7 +340,8 @@ public final class ClipboardService {
         let token = generation
         do {
             try await repository.delete([id])
-            guard running, !suspended, token == generation else { return }
+            // Another mutation can advance the generation while this permanent deletion commits.
+            guard running, !suspended else { return }
             refreshID = UUID()
             entries.removeAll { $0.id == id }
             if restoredID == id { restoredID = nil }
@@ -329,6 +356,7 @@ public final class ClipboardService {
             try await repository.clear()
             guard token == generation else { return }
             entries = []; restoredID = nil; databaseBytes = 0; failure = nil
+            captureWriteFailed = false
         } catch { if token == generation { failure = error as? ClipboardFailure ?? .storage } }
     }
 

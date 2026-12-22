@@ -40,7 +40,7 @@
 See what your Mac is doing without opening a collection of separate utilities.
 
 - **Follow the load.** Live CPU, GPU and RAM readings, plus an estimated power reading when supported.
-- **See the trend.** Five-minute charts with a choice of 1, 2 or 5 second sampling. The default is 2 seconds with Low Power Mode adaptation enabled. Readings are collected for visible screens and the values selected for the menu bar. Sampling pauses when none are needed, and gaps stay visible in history.
+- **See the trend.** CPU, GPU, RAM, power and fan speeds are sampled while Mac Manager is running and the Mac is awake, including in Low Power Mode. Choose a 1, 2 or 5 second interval in Settings (default 2 seconds). Five-minute charts include background readings and show gaps when readings are missing. Temperatures are sampled when the Sensors page is visible or when selected for the menu bar.
 - **Check the hardware.** CPU/GPU temperatures in °C or °F and individual fan speeds. Temperature profiles use documented Stats mappings for M1 through M6 variants; only M4 Pro was checked against a local hardware inventory. Availability varies by Mac. CPU and GPU averages include readings above 0 °C and up to and including 120 °C.
 - **Keep essentials in sight.** Choose the readings shown in the menu bar and open the compact panel for a quick check.
 - **Find your connection.** View and copy your local and public IPv4 addresses, with optional visibility in the menu bar panel.
@@ -75,10 +75,14 @@ Keep useful text and images within reach, with search, previews and restore in t
 
 - **Save a calculation.** Press **Enter** on a calculator result to copy it. With capture active, the result also appears in the shared history. Restoring a saved entry keeps a single copy in history.
 - **Choose what stays.** Pause capture, exclude applications and set limits for age, item count and storage.
-- **Keep it on your Mac.** Text, images and previews are encrypted locally with AES-GCM; the key is protected by Secure Enclave.
+- **Keep it on your Mac.** Text, images and previews are encrypted locally with AES-256-GCM. The key is wrapped by a Secure Enclave key (ML-KEM-768), opens only on this Mac while it is unlocked, and never syncs to other devices.
 - **Pick up where you left off.** Restore an entry, then paste with **Command-V** in your destination app.
 
 If a restore fails in the main window, the entry details stay open so you can retry. The island labels damaged entries and disables their restore action.
+
+History saved by an earlier version is re-encrypted with the new key the next time you open it while unlocked. Each original copy is removed only after its new copy has been read back and verified; an original whose new copy does not verify is kept. If the new key is unavailable before any history is re-encrypted, older history stays readable but new copies are not saved. After some history is re-encrypted, clipboard history does not open until the new key is available.
+
+After this upgrade, earlier versions cannot open clipboard history. They report a storage error instead of reading or changing it, so going back to an earlier version means clipboard history is unavailable until you update again.
 
 Pausing capture does not pause retention: expired entries are also removed from visible history and cannot be restored. Invalid database metadata stops history access with a storage error instead of being treated as an expired entry; existing encrypted files are preserved.
 
@@ -145,7 +149,7 @@ xcodebuild -project MacManager.xcodeproj -scheme MacManager \
 open /tmp/macmanager-app-build/Build/Products/Debug/MacManager.app
 ```
 
-Both Debug and Release use the display name **Mac Manager Dev** and the bundle identifier `dev.macmanager.MacManager.Development`. Ordinary builds share the preferences domain. The project defaults to ad hoc signing. To replace an installed copy while preserving its data and permission identity, follow the signing checks in [CONTRIBUTING.md](CONTRIBUTING.md#replacing-a-signed-local-installation).
+Both Debug and Release use the display name **Mac Manager Dev** and the bundle identifier `dev.macmanager.MacManager.Development`. Ordinary builds share the preferences domain. The project defaults to ad hoc signing. To replace an installed copy while preserving its data and permission identity, follow the signing checks in [CONTRIBUTING.md](CONTRIBUTING.md#replacing-a-signed-local-installation). Mac Manager reads its clipboard key without Keychain prompts. A build that the stored key does not trust, such as a new ad hoc build, cannot open clipboard history; run a build with the original signature instead.
 
 </details>
 
@@ -166,7 +170,7 @@ Both Debug and Release use the display name **Mac Manager Dev** and the bundle i
 | :--- | :--- |
 | Interface | SwiftUI, AppKit, Observation, Swift Charts, Liquid Glass |
 | Hardware and input | C adapters, Mach, IOKit, AppleSMC, Quartz event taps |
-| Local data | SQLite, CryptoKit AES-GCM, Secure Enclave, Keychain |
+| Local data | SQLite, CryptoKit AES-GCM, Secure Enclave ML-KEM-768, Keychain |
 | Search and integration | Spotlight, LaunchServices, Apple Events, Accessibility, SMAppService |
 | Verification | Swift Testing, XCTest UI, isolated fixtures and opt-in system integrations |
 

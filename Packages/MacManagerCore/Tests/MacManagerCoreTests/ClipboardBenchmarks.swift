@@ -74,12 +74,14 @@ struct ClipboardBenchmarks {
         }
     }
 
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["MM_SYSTEM_TESTS"] == "1", "Requires hardware Keychain access"))
-    func hardwareKeyDerivationBenchmark() async throws {
+    /// Creates one synthetic item in the file-based Keychain and deletes exactly that item.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["MM_SYSTEM_TESTS"] == "1", "Requires Secure Enclave and Keychain access"))
+    func deviceKeyReadBenchmark() async throws {
         let service = "MacManagerKeyBenchmark-\(UUID())"
         defer {
-            SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service,
-                           kSecAttrAccount: "clipboard-history-v1"] as CFDictionary)
+            SecItemDelete([kSecClass: kSecClassGenericPassword, kSecUseDataProtectionKeychain: false,
+                           kSecAttrService: service, kSecAttrAccount: "clipboard-history-v2",
+                           kSecAttrSynchronizable: false] as CFDictionary)
         }
         let provider = ClipboardKeychain(service: service)
         _ = try provider.key(createIfMissing: true)
@@ -90,7 +92,7 @@ struct ClipboardBenchmarks {
             samples.append(elapsedMilliseconds(start))
         }
         samples.sort()
-        print("Hardware key read+derive: calls=20 p50Ms=\(samples[10]) p95Ms=\(samples[19])")
+        print("Device key read+unwrap: calls=20 p50Ms=\(samples[10]) p95Ms=\(samples[19])")
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("KeyWorkload-\(UUID())")
         defer { try? FileManager.default.removeItem(at: directory) }
         let counting = CountingBenchmarkKey(provider: provider)
