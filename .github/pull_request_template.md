@@ -1,3 +1,5 @@
+<!-- Note: External pull requests are not accepted at this time. Please open a GitHub Issue for bugs or feature requests instead. -->
+
 ## Problem and result
 
 <!-- Describe the concrete problem and the resulting behavior. -->

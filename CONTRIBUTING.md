@@ -1,6 +1,8 @@
 # Contributing to Mac Manager
 
-Thank you for helping improve Mac Manager. The project is still before its first public release, so discuss large product or architecture changes in an issue before investing in an implementation.
+Mac Manager is open-source under [GNU AGPL v3.0 only](LICENSE), but **external pull requests and external code contributions are not accepted at this time**.
+
+You are welcome to report bugs and suggest features through [GitHub Issues](https://github.com/MrDeex1k/MacManager/issues), and to report security issues privately through [SECURITY.md](SECURITY.md). The sections below document the maintainer's development workflow and local verification steps.
 
 ## Development scope
 
@@ -24,7 +26,7 @@ git config --local core.hooksPath .githooks
 
 This changes only this repository's Git configuration. Hooks are opt-in after cloning. They validate the commit message and reject Unicode em dashes introduced by staged changes.
 
-Use an Apple Silicon Mac with Xcode 27+ selected through `xcode-select`; Xcode 27.2 is recommended and requires macOS 26.6 or later on the build machine. The app still targets macOS 26+. The project configuration is `MacManager.xcodeproj/project.xcproj`, in Xcode's JSON-based format. Preserve the shared scheme and target identifiers when editing it. See [Build and run](README.md#build-and-run) for the shared scheme and build commands.
+Use an Apple Silicon Mac with Xcode 27+ selected through `xcode-select`; Xcode 27.3 is used for current validation. The app still targets macOS 26+. The project configuration is `MacManager.xcodeproj/project.xcproj`, in Xcode's JSON-based format. Preserve the shared scheme and target identifiers when editing it. See [Build and run](README.md#build-and-run) for the shared scheme and build commands.
 
 ## Branches and commits
 
@@ -49,7 +51,7 @@ Use the regular hyphen-minus (`-`) for punctuation and placeholders. The Unicode
 
 ## Pull requests
 
-Before opening a pull request:
+External pull requests are closed without merge. For maintainer branches, before opening a pull request:
 
 1. Rebase or update the branch from current `main`.
 2. Run the tests relevant to the change.
@@ -59,7 +61,7 @@ Before opening a pull request:
 
 Describe the concrete problem, resulting behavior, validation performed, and any remaining hardware or macOS limitations. Screenshots are useful for visible UI changes but do not replace behavior tests.
 
-Contributions are accepted under the project's [GNU Affero General Public License v3.0 only](LICENSE).
+All code in this repository is published under the project's [GNU Affero General Public License v3.0 only](LICENSE).
 
 ## Reporting bugs and requesting features
 
